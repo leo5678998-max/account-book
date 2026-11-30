@@ -1,0 +1,13 @@
+.git
+.github
+node_modules
+ios
+tools
+backend/venv
+.pytest_cache
+__pycache__
+*.pyc
+*.ipa
+*.zip
+*.tar.gz
+finance.db
