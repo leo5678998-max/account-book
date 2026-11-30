@@ -24,8 +24,21 @@ from .routers import auth, accounts, transactions, bills, stocks, recurring, set
 Base.metadata.create_all(bind=engine)
 run_schema_migrations(engine)
 
+# 領域環境設定常數
+TRUTHY_ENV_VALUES = ("true", "1", "yes")
+ENV_ENABLE_API_DOCS = "ENABLE_API_DOCS"
+ENV_ENABLE_WEB_UI = "ENABLE_WEB_UI"
+HEADLESS_STATUS_PAYLOAD = {
+    "status": "ok",
+    "message": "Account Book API is running",
+    "mode": "native-api-only"
+}
+
 # 檢查是否啟用 API 互動文件 (預設關閉以提升公網資安防護；本機若需除錯可設 ENABLE_API_DOCS=true)
-ENABLE_API_DOCS = os.getenv("ENABLE_API_DOCS", "false").lower() in ("true", "1")
+ENABLE_API_DOCS = os.getenv(ENV_ENABLE_API_DOCS, "false").lower() in TRUTHY_ENV_VALUES
+
+# 檢查是否啟用舊版網頁前端 UI (預設關閉，全面改由純原生 SwiftUI iOS App 存取 API；若需臨時啟用可設 ENABLE_WEB_UI=true)
+ENABLE_WEB_UI = os.getenv(ENV_ENABLE_WEB_UI, "false").lower() in TRUTHY_ENV_VALUES
 
 app = FastAPI(
     title="Personal Finance & Auto Bill Debit",
@@ -45,25 +58,27 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# 掛載靜態資源目錄
+# [相容保留 / 潛在 Dead Code] 舊版網頁版靜態資源目錄與 PWA 路由（預設關閉，僅於 ENABLE_WEB_UI=true 時掛載）
 static_dir = os.path.join(os.path.dirname(__file__), "static")
-if os.path.exists(static_dir):
+if ENABLE_WEB_UI and os.path.exists(static_dir):
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
 
 @app.get("/")
 def serve_index():
-    index_file = os.path.join(static_dir, "index.html")
-    if os.path.exists(index_file):
-        return FileResponse(
-            index_file,
-            headers={
-                "Cache-Control": "no-cache, no-store, must-revalidate",
-                "Pragma": "no-cache",
-                "Expires": "0"
-            }
-        )
-    return {"message": "Account Book API is running"}
+    # [相容保留 / 潛在 Dead Code] 舊版網頁首頁入口；預設回傳純 API 運行狀態以強化公網隱身資安
+    if ENABLE_WEB_UI:
+        index_file = os.path.join(static_dir, "index.html")
+        if os.path.exists(index_file):
+            return FileResponse(
+                index_file,
+                headers={
+                    "Cache-Control": "no-cache, no-store, must-revalidate",
+                    "Pragma": "no-cache",
+                    "Expires": "0"
+                }
+            )
+    return HEADLESS_STATUS_PAYLOAD
 
 
 @app.post("/", response_model=ApplePayWebhookResponse, include_in_schema=False)
@@ -85,32 +100,33 @@ async def handle_root_post_webhook(
     return webhook.handle_apple_pay_webhook(payload=payload, request=request, token=token, db=db)
 
 
-@app.get("/manifest.json")
-@app.get("/manifest.webmanifest")
-def serve_manifest():
-    manifest_file = os.path.join(static_dir, "manifest.json")
-    if os.path.exists(manifest_file):
-        return FileResponse(
-            manifest_file,
-            media_type="application/manifest+json",
-            headers={"Cache-Control": "no-cache"}
-        )
-    return {"error": "Manifest not found"}
+# [相容保留 / 潛在 Dead Code] 舊版 PWA Manifest 與 Service Worker 路由（預設停用，僅於 ENABLE_WEB_UI=true 時啟用）
+if ENABLE_WEB_UI:
+    @app.get("/manifest.json")
+    @app.get("/manifest.webmanifest")
+    def serve_manifest():
+        manifest_file = os.path.join(static_dir, "manifest.json")
+        if os.path.exists(manifest_file):
+            return FileResponse(
+                manifest_file,
+                media_type="application/manifest+json",
+                headers={"Cache-Control": "no-cache"}
+            )
+        return {"error": "Manifest not found"}
 
-
-@app.get("/sw.js")
-def serve_sw():
-    sw_file = os.path.join(static_dir, "sw.js")
-    if os.path.exists(sw_file):
-        return FileResponse(
-            sw_file,
-            media_type="application/javascript",
-            headers={
-                "Service-Worker-Allowed": "/",
-                "Cache-Control": "no-cache, no-store, must-revalidate"
-            }
-        )
-    return {"error": "Service worker not found"}
+    @app.get("/sw.js")
+    def serve_sw():
+        sw_file = os.path.join(static_dir, "sw.js")
+        if os.path.exists(sw_file):
+            return FileResponse(
+                sw_file,
+                media_type="application/javascript",
+                headers={
+                    "Service-Worker-Allowed": "/",
+                    "Cache-Control": "no-cache, no-store, must-revalidate"
+                }
+            )
+        return {"error": "Service worker not found"}
 
 
 @app.on_event("startup")

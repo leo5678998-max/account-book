@@ -5,6 +5,7 @@ ios
 ios-native
 tools
 backend/venv
+backend/app/static
 .pytest_cache
 __pycache__
 *.pyc

@@ -3,6 +3,9 @@ name: Build iOS Native IPA (Pure SwiftUI - Sideloadly Ready)
 on:
   push:
     branches: [ main ]
+    paths:
+      - 'ios-native/**'
+      - '.github/workflows/build-ios.yml'
   workflow_dispatch:
 
 jobs:

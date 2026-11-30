@@ -7,6 +7,7 @@ primary_region = 'nrt'
 
 [env]
   DATABASE_URL = 'sqlite:////app/data/account_book.db'
+  ENABLE_WEB_UI = 'false'
   PORT = '8080'
   TZ = 'Asia/Taipei'
 
