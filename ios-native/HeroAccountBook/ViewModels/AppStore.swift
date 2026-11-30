@@ -1,0 +1,518 @@
+import Foundation
+import SwiftUI
+
+@MainActor
+final class AppStore: ObservableObject {
+    // MARK: - Published State
+    @Published var accounts: [Account] = []
+    @Published var transactions: [Transaction] = []
+    @Published var bills: [Bill] = []
+    @Published var recurringSummary: RecurringExpenseSummary = RecurringExpenseSummary()
+    @Published var stockPortfolio: StockPortfolioSummary = StockPortfolioSummary()
+    @Published var installments: [InstallmentPlan] = []
+    @Published var categories: [String] = AppConstants.defaultCategories
+    @Published var monthlyTrends: MonthlyTrendsResponse?
+    @Published var settingsStatus: SettingsStatus = SettingsStatus()
+    @Published var currentUser: UserProfile?
+
+    @Published var pendingOfflineTransactions: [PendingOfflineTransaction] = []
+    @Published var isSyncing: Bool = false
+    @Published var isOnline: Bool = true
+    @Published var lastSyncedText: String = "尚未同步"
+    @Published var bannerMessage: String?
+    @Published var bannerIsError: Bool = false
+
+    @Published var themeStyle: AppConstants.ThemeStyle {
+        didSet {
+            UserDefaults.standard.set(themeStyle.rawValue, forKey: AppConstants.StorageKeys.themeStyle)
+        }
+    }
+
+    @Published var courageAdvisorMode: Bool {
+        didSet {
+            UserDefaults.standard.set(courageAdvisorMode, forKey: AppConstants.StorageKeys.courageAdvisorMode)
+        }
+    }
+
+    @Published var serverURL: String {
+        didSet {
+            UserDefaults.standard.set(serverURL, forKey: AppConstants.StorageKeys.serverURL)
+        }
+    }
+
+    @Published var advisorMessages: [AdvisorHistoryMessage] = []
+
+    var palette: ThemePalette {
+        ThemePalette(style: themeStyle)
+    }
+
+    // MARK: - Computed Financial Summaries
+
+    var liquidCashBalance: Double {
+        accounts
+            .filter { $0.typeEnum != .credit }
+            .reduce(0.0) { $0 + $1.balance }
+    }
+
+    var unpaidBillsTotal: Double {
+        bills
+            .filter { !$0.isPaid }
+            .reduce(0.0) { $0 + $1.total_amount }
+    }
+
+    var netWorth: Double {
+        liquidCashBalance + stockPortfolio.total_market_value_twd - unpaidBillsTotal - installmentsRemainingTotal
+    }
+
+    var installmentsRemainingTotal: Double {
+        installments
+            .filter { $0.status.uppercased() == "ACTIVE" }
+            .reduce(0.0) { $0 + $1.remaining_amount }
+    }
+
+    var currentMonthKey: String {
+        Formatters.yearMonthString(Date())
+    }
+
+    var currentMonthExpense: Double {
+        transactions
+            .filter { $0.yearMonth == currentMonthKey && $0.typeEnum == .expense }
+            .reduce(0.0) { $0 + $1.amount }
+    }
+
+    var currentMonthIncome: Double {
+        transactions
+            .filter { $0.yearMonth == currentMonthKey && ($0.typeEnum == .income || $0.typeEnum == .refund) }
+            .reduce(0.0) { $0 + $1.amount }
+    }
+
+    var currentMonthNet: Double {
+        currentMonthIncome - currentMonthExpense
+    }
+
+    func accountName(for id: Int?) -> String {
+        guard let id = id else { return "未指定帳戶" }
+        return accounts.first(where: { $0.id == id })?.name ?? "帳戶 #\(id)"
+    }
+
+    // MARK: - Initialization
+
+    init() {
+        let savedTheme = UserDefaults.standard.string(forKey: AppConstants.StorageKeys.themeStyle) ?? AppConstants.ThemeStyle.courage.rawValue
+        self.themeStyle = AppConstants.ThemeStyle(rawValue: savedTheme) ?? .courage
+
+        if UserDefaults.standard.object(forKey: AppConstants.StorageKeys.courageAdvisorMode) != nil {
+            self.courageAdvisorMode = UserDefaults.standard.bool(forKey: AppConstants.StorageKeys.courageAdvisorMode)
+        } else {
+            self.courageAdvisorMode = true
+        }
+
+        let savedURL = UserDefaults.standard.string(forKey: AppConstants.StorageKeys.serverURL) ?? AppConstants.defaultServerURL
+        self.serverURL = savedURL.isEmpty ? AppConstants.defaultServerURL : savedURL
+
+        loadFromLocalCache()
+
+        advisorMessages = [
+            AdvisorHistoryMessage(
+                role: "assistant",
+                content: "哼！本大爺是閣樓上的全知電腦。你的每一筆存款與亂花錢紀錄都在我的掌握之中，想問什麼財務問題就快敲鍵盤吧，小笨狗！"
+            )
+        ]
+    }
+
+    private func loadFromLocalCache() {
+        let snap = LocalCacheStore.shared.load()
+        self.accounts = snap.accounts
+        self.transactions = snap.transactions
+        self.bills = snap.bills
+        self.recurringSummary = snap.recurringSummary
+        self.stockPortfolio = snap.stockPortfolio
+        self.installments = snap.installments
+        self.categories = snap.categories.isEmpty ? AppConstants.defaultCategories : snap.categories
+        self.pendingOfflineTransactions = snap.pendingOfflineTransactions
+        if let synced = snap.lastSyncedAt {
+            self.lastSyncedText = "快取 \(Formatters.displayDateTime(synced))"
+        }
+    }
+
+    private func persistCache() {
+        let snap = CachedAppSnapshot(
+            accounts: accounts,
+            transactions: transactions,
+            bills: bills,
+            recurringSummary: recurringSummary,
+            stockPortfolio: stockPortfolio,
+            installments: installments,
+            categories: categories,
+            pendingOfflineTransactions: pendingOfflineTransactions,
+            lastSyncedAt: Formatters.toAPIDateTime(Date())
+        )
+        LocalCacheStore.shared.save(snap)
+    }
+
+    func showBanner(_ message: String, isError: Bool = false) {
+        bannerMessage = message
+        bannerIsError = isError
+        Task {
+            try? await Task.sleep(nanoseconds: 3_200_000_000)
+            if self.bannerMessage == message {
+                self.bannerMessage = nil
+            }
+        }
+    }
+
+    // MARK: - Full Cloud Sync
+
+    func refreshAll(silent: Bool = false) async {
+        guard !isSyncing else { return }
+        isSyncing = true
+        defer { isSyncing = false }
+
+        await flushOfflineQueueIfNeeded()
+
+        do {
+            async let accTask: [Account] = APIClient.shared.request("/api/accounts")
+            async let txTask: [Transaction] = APIClient.shared.request("/api/transactions")
+            async let billsTask: [Bill] = APIClient.shared.request("/api/bills")
+            async let recTask: RecurringExpenseSummary = APIClient.shared.request("/api/recurring-expenses")
+
+            let (fetchedAccounts, fetchedTransactions, fetchedBills, fetchedRecurring) = try await (accTask, txTask, billsTask, recTask)
+
+            self.accounts = fetchedAccounts
+            self.transactions = fetchedTransactions.sorted { $0.parsedDate > $1.parsedDate }
+            self.bills = fetchedBills
+            self.recurringSummary = fetchedRecurring
+            self.isOnline = true
+            self.lastSyncedText = "雲端已同步 \(Formatters.displayDateTime(Formatters.toAPIDateTime(Date())))"
+
+            // Optional secondary endpoints (non-blocking if individual module empty)
+            if let me: UserProfile = try? await APIClient.shared.request("/api/auth/me") {
+                self.currentUser = me
+            }
+            if let catRes: CategoriesResponse = try? await APIClient.shared.request("/api/categories"), !catRes.categories.isEmpty {
+                self.categories = catRes.categories
+            }
+            if let stocks: StockPortfolioSummary = try? await APIClient.shared.request("/api/stocks") {
+                self.stockPortfolio = stocks
+            }
+            if let plans: [InstallmentPlan] = try? await APIClient.shared.request("/api/installments") {
+                self.installments = plans
+            }
+            if let trends: MonthlyTrendsResponse = try? await APIClient.shared.request("/api/analytics/monthly-trends?months=6") {
+                self.monthlyTrends = trends
+            }
+            if let st: SettingsStatus = try? await APIClient.shared.request("/api/settings") {
+                self.settingsStatus = st
+            }
+
+            persistCache()
+            if !silent {
+                showBanner("已與 Fly.io 雲端同步最新帳本")
+            }
+        } catch {
+            self.isOnline = false
+            if !silent {
+                showBanner("目前處於離線快取模式：\(error.localizedDescription)", isError: true)
+            }
+        }
+    }
+
+    private func flushOfflineQueueIfNeeded() async {
+        guard !pendingOfflineTransactions.isEmpty else { return }
+        var remaining: [PendingOfflineTransaction] = []
+        var syncedCount = 0
+
+        for item in pendingOfflineTransactions {
+            do {
+                let _: Transaction = try await APIClient.shared.requestWithBody("/api/transactions", method: "POST", body: item.payload)
+                syncedCount += 1
+            } catch {
+                remaining.append(item)
+            }
+        }
+        pendingOfflineTransactions = remaining
+        if syncedCount > 0 {
+            showBanner("已自動補傳 \(syncedCount) 筆離線記帳至雲端")
+        }
+    }
+
+    // MARK: - Authentication
+
+    func login(username: String, password: String) async throws {
+        let payload = LoginRequest(username: username, password: password)
+        let res: TokenResponse = try await APIClient.shared.requestWithBody("/api/auth/login", method: "POST", body: payload)
+        UserDefaults.standard.set(res.access_token, forKey: AppConstants.StorageKeys.accessToken)
+        UserDefaults.standard.set(res.user.username, forKey: AppConstants.StorageKeys.currentUsername)
+        UserDefaults.standard.set(res.user.effectiveName, forKey: AppConstants.StorageKeys.currentDisplayName)
+        self.currentUser = res.user
+        await refreshAll(silent: true)
+        showBanner("歡迎回來，\(res.user.effectiveName)！")
+    }
+
+    func logoutToDefaultSession() async {
+        UserDefaults.standard.removeObject(forKey: AppConstants.StorageKeys.accessToken)
+        await refreshAll(silent: true)
+        showBanner("已切換回預設主帳本連線")
+    }
+
+    // MARK: - Transactions CRUD (Offline-Capable)
+
+    func saveTransaction(_ req: TransactionCreateRequest, editingId: Int? = nil) async -> Bool {
+        do {
+            if let txId = editingId, txId > 0 {
+                let _: Transaction = try await APIClient.shared.requestWithBody("/api/transactions/\(txId)", method: "PUT", body: req)
+                await refreshAll(silent: true)
+                showBanner("交易明細已更新")
+                return true
+            } else {
+                let _: Transaction = try await APIClient.shared.requestWithBody("/api/transactions", method: "POST", body: req)
+                await refreshAll(silent: true)
+                showBanner("記帳成功！\(Formatters.twd(req.amount))")
+                return true
+            }
+        } catch {
+            if editingId == nil {
+                // Offline fallback queue
+                let pending = PendingOfflineTransaction(
+                    id: UUID(),
+                    payload: req,
+                    createdAt: Formatters.toAPIDateTime(Date())
+                )
+                pendingOfflineTransactions.append(pending)
+                let tempId = -(Int(Date().timeIntervalSince1970) % 100_000)
+                let localTx = Transaction(
+                    id: tempId,
+                    amount: req.amount,
+                    currency: req.currency,
+                    original_amount: req.original_amount,
+                    exchange_rate: req.exchange_rate,
+                    tx_type: req.tx_type,
+                    account_id: req.account_id,
+                    target_account_id: req.target_account_id,
+                    category: req.category,
+                    description: (req.description ?? "") + " [離線待同步]",
+                    date: req.date ?? Formatters.toAPIDateTime(Date()),
+                    bill_id: nil,
+                    related_transaction_id: nil,
+                    affects_balance: req.affects_balance,
+                    is_reconciled: false,
+                    installment_plan_id: nil,
+                    installment_period: nil
+                )
+                transactions.insert(localTx, at: 0)
+                persistCache()
+                showBanner("網路暫時離線，已存入本機佇列，連線後將自動上傳")
+                return true
+            } else {
+                showBanner("更新失敗：\(error.localizedDescription)", isError: true)
+                return false
+            }
+        }
+    }
+
+    func deleteTransaction(_ tx: Transaction) async {
+        if tx.id < 0 {
+            transactions.removeAll { $0.id == tx.id }
+            persistCache()
+            return
+        }
+        do {
+            let _: GenericActionResponse = try await APIClient.shared.request("/api/transactions/\(tx.id)", method: "DELETE")
+            transactions.removeAll { $0.id == tx.id }
+            await refreshAll(silent: true)
+            showBanner("交易已刪除並還原帳戶餘額")
+        } catch {
+            showBanner("刪除失敗：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    // MARK: - Accounts CRUD
+
+    func createAccount(_ req: AccountCreateRequest) async -> Bool {
+        do {
+            let _: Account = try await APIClient.shared.requestWithBody("/api/accounts", method: "POST", body: req)
+            await refreshAll(silent: true)
+            showBanner("已新增帳戶【\(req.name)】")
+            return true
+        } catch {
+            showBanner("新增帳戶失敗：\(error.localizedDescription)", isError: true)
+            return false
+        }
+    }
+
+    func updateAccount(id: Int, req: AccountUpdateRequest) async -> Bool {
+        do {
+            let _: Account = try await APIClient.shared.requestWithBody("/api/accounts/\(id)", method: "PUT", body: req)
+            await refreshAll(silent: true)
+            showBanner("帳戶資料已更新")
+            return true
+        } catch {
+            showBanner("更新帳戶失敗：\(error.localizedDescription)", isError: true)
+            return false
+        }
+    }
+
+    func deleteAccount(id: Int) async {
+        do {
+            let _: GenericActionResponse = try await APIClient.shared.request("/api/accounts/\(id)", method: "DELETE")
+            await refreshAll(silent: true)
+            showBanner("帳戶已刪除")
+        } catch {
+            showBanner("刪除帳戶失敗：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    // MARK: - Bills & Gmail Sync
+
+    func payBill(_ bill: Bill, accountId: Int?) async {
+        var path = "/api/bills/\(bill.id)/pay"
+        if let accId = accountId {
+            path += "?account_id=\(accId)"
+        }
+        do {
+            let res: GenericActionResponse = try await APIClient.shared.request(path, method: "POST")
+            await refreshAll(silent: true)
+            showBanner(res.message ?? "帳單已完成繳款扣帳")
+        } catch {
+            showBanner("繳款失敗：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func syncGmailBills() async {
+        do {
+            let res: GenericActionResponse = try await APIClient.shared.request("/api/sync/gmail", method: "POST")
+            await refreshAll(silent: true)
+            showBanner(res.message ?? "信箱帳單同步完成")
+        } catch {
+            showBanner("信箱同步失敗：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    // MARK: - Recurring & Installments
+
+    func createRecurring(_ req: RecurringCreateRequest) async -> Bool {
+        do {
+            let _: RecurringExpense = try await APIClient.shared.requestWithBody("/api/recurring-expenses", method: "POST", body: req)
+            await refreshAll(silent: true)
+            showBanner("已新增固定開銷【\(req.name)】")
+            return true
+        } catch {
+            showBanner("新增失敗：\(error.localizedDescription)", isError: true)
+            return false
+        }
+    }
+
+    func chargeRecurring(_ item: RecurringExpense) async {
+        do {
+            let res: GenericActionResponse = try await APIClient.shared.request("/api/recurring-expenses/\(item.id)/charge", method: "POST")
+            await refreshAll(silent: true)
+            showBanner(res.message ?? "已執行固定開銷入帳")
+        } catch {
+            showBanner("扣款失敗：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func deleteRecurring(_ item: RecurringExpense) async {
+        do {
+            let _: GenericActionResponse = try await APIClient.shared.request("/api/recurring-expenses/\(item.id)", method: "DELETE")
+            await refreshAll(silent: true)
+            showBanner("已刪除固定開銷")
+        } catch {
+            showBanner("刪除失敗：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func chargeNextInstallment(_ plan: InstallmentPlan) async {
+        do {
+            let res: GenericActionResponse = try await APIClient.shared.request("/api/installments/\(plan.id)/charge-next", method: "POST")
+            await refreshAll(silent: true)
+            showBanner(res.message ?? "已認列下一期分期扣款")
+        } catch {
+            showBanner("認列失敗：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    // MARK: - Stocks
+
+    func addStock(_ req: StockCreateRequest) async -> Bool {
+        do {
+            let _: StockHolding = try await APIClient.shared.requestWithBody("/api/stocks", method: "POST", body: req)
+            await refreshAll(silent: true)
+            showBanner("已新增持股 \(req.symbol.uppercased())")
+            return true
+        } catch {
+            showBanner("新增持股失敗：\(error.localizedDescription)", isError: true)
+            return false
+        }
+    }
+
+    func refreshStocks() async {
+        do {
+            let _: StockPortfolioSummary = try await APIClient.shared.request("/api/stocks/refresh", method: "POST")
+            await refreshAll(silent: true)
+            showBanner("已更新最新即時股價與匯率")
+        } catch {
+            showBanner("更新股價失敗：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func deleteStock(_ stock: StockHolding) async {
+        do {
+            let _: GenericActionResponse = try await APIClient.shared.request("/api/stocks/\(stock.id)", method: "DELETE")
+            await refreshAll(silent: true)
+            showBanner("已移除持股 \(stock.symbol)")
+        } catch {
+            showBanner("刪除失敗：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    // MARK: - Trends & AI Advisor
+
+    func loadTrends(months: Int) async {
+        do {
+            let res: MonthlyTrendsResponse = try await APIClient.shared.request("/api/analytics/monthly-trends?months=\(months)")
+            self.monthlyTrends = res
+        } catch {
+            showBanner("載入趨勢失敗：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func askAdvisor(_ question: String) async {
+        let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        let historyPayload: [[String: String]] = advisorMessages.suffix(8).map {
+            ["role": $0.role, "content": $0.content]
+        }
+        advisorMessages.append(AdvisorHistoryMessage(role: "user", content: trimmed))
+
+        do {
+            let req = AdvisorQuestionRequest(
+                question: trimmed,
+                history: historyPayload,
+                courage_mode: courageAdvisorMode
+            )
+            let res: AdvisorAdviceResponse = try await APIClient.shared.requestWithBody("/api/ai/advisor/ask", method: "POST", body: req)
+            advisorMessages.append(AdvisorHistoryMessage(role: "assistant", content: res.advice))
+        } catch {
+            advisorMessages.append(
+                AdvisorHistoryMessage(
+                    role: "assistant",
+                    content: "⚠️ 連線或 AI 回應異常：\(error.localizedDescription)"
+                )
+            )
+        }
+    }
+
+    func updateSettings(_ req: SettingsUpdateRequest) async -> Bool {
+        do {
+            let _: GenericActionResponse = try await APIClient.shared.requestWithBody("/api/settings", method: "POST", body: req)
+            await refreshAll(silent: true)
+            showBanner("雲端系統設定已儲存")
+            return true
+        } catch {
+            showBanner("儲存設定失敗：\(error.localizedDescription)", isError: true)
+            return false
+        }
+    }
+}

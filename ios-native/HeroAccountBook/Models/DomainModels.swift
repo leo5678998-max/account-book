@@ -1,0 +1,270 @@
+import Foundation
+
+// MARK: - Auth Models
+
+struct LoginRequest: Codable {
+    let username: String
+    let password: String
+}
+
+struct UserProfile: Codable, Equatable {
+    let id: Int
+    let username: String
+    let display_name: String?
+    let created_at: String?
+
+    var effectiveName: String {
+        if let name = display_name, !name.trimmingCharacters(in: .whitespaces).isEmpty {
+            return name
+        }
+        return username
+    }
+}
+
+struct TokenResponse: Codable {
+    let access_token: String
+    let token_type: String
+    let user: UserProfile
+}
+
+// MARK: - Account Models
+
+struct Account: Codable, Identifiable, Equatable, Hashable {
+    let id: Int
+    var name: String
+    var account_type: String
+    var balance: Double
+    var currency: String
+    var account_number: String?
+    var is_dbs_default_debit: Bool?
+    var created_at: String?
+    var updated_at: String?
+
+    var typeEnum: AppConstants.AccountType {
+        AppConstants.AccountType(rawValue: account_type.uppercased()) ?? .savings
+    }
+}
+
+struct AccountCreateRequest: Codable {
+    let name: String
+    let account_type: String
+    let balance: Double
+    let currency: String
+    let account_number: String?
+    let is_dbs_default_debit: Bool
+}
+
+struct AccountUpdateRequest: Codable {
+    let name: String?
+    let account_type: String?
+    let balance: Double?
+    let account_number: String?
+    let is_dbs_default_debit: Bool?
+}
+
+// MARK: - Transaction Models
+
+struct Transaction: Codable, Identifiable, Equatable {
+    let id: Int
+    var amount: Double
+    var currency: String?
+    var original_amount: Double?
+    var exchange_rate: Double?
+    var tx_type: String
+    var account_id: Int
+    var target_account_id: Int?
+    var category: String
+    var description: String?
+    var date: String
+    var bill_id: Int?
+    var related_transaction_id: Int?
+    var affects_balance: Bool?
+    var is_reconciled: Bool?
+    var installment_plan_id: Int?
+    var installment_period: Int?
+
+    var typeEnum: AppConstants.TransactionType {
+        AppConstants.TransactionType(rawValue: tx_type.uppercased()) ?? .expense
+    }
+
+    var parsedDate: Date {
+        Formatters.parseDate(date) ?? .distantPast
+    }
+
+    var yearMonth: String {
+        Formatters.yearMonth(from: date)
+    }
+}
+
+struct TransactionCreateRequest: Codable {
+    var amount: Double
+    var currency: String = "TWD"
+    var original_amount: Double?
+    var exchange_rate: Double = 1.0
+    var tx_type: String
+    var account_id: Int
+    var target_account_id: Int?
+    var category: String
+    var description: String?
+    var date: String?
+    var affects_balance: Bool = true
+}
+
+struct PendingOfflineTransaction: Codable, Identifiable {
+    let id: UUID
+    let payload: TransactionCreateRequest
+    let createdAt: String
+}
+
+// MARK: - Credit Card Bill Models
+
+struct Bill: Codable, Identifiable, Equatable {
+    let id: Int
+    var bank_name: String
+    var statement_month: String?
+    var statement_date: String?
+    var statement_start_date: String?
+    var due_date: String
+    var total_amount: Double
+    var minimum_amount: Double
+    var status: String
+    var pdf_filename: String?
+    var debit_account_id: Int?
+    var credit_account_id: Int?
+    var paid_date: String?
+    var created_at: String?
+
+    var isPaid: Bool {
+        status.uppercased() == AppConstants.BillStatus.paid
+    }
+}
+
+struct BillCreateRequest: Codable {
+    let bank_name: String
+    let statement_month: String?
+    let due_date: String
+    let total_amount: Double
+    let minimum_amount: Double
+    let status: String
+    let debit_account_id: Int?
+    let credit_account_id: Int?
+}
+
+// MARK: - Recurring Expense Models
+
+struct RecurringExpense: Codable, Identifiable, Equatable {
+    let id: Int
+    var name: String
+    var amount: Double
+    var category: String
+    var frequency: String
+    var due_month: Int?
+    var due_day: Int?
+    var account_id: Int?
+    var auto_debit: Bool
+    var is_active: Bool
+    var notes: String?
+    var monthly_amortized_amount: Double?
+    var is_due_this_month: Bool?
+    var last_charged_month: String?
+}
+
+struct RecurringExpenseSummary: Codable, Equatable {
+    var total_monthly_amount: Double = 0
+    var total_yearly_amount: Double = 0
+    var monthly_count: Int = 0
+    var yearly_count: Int = 0
+    var items: [RecurringExpense] = []
+}
+
+struct RecurringCreateRequest: Codable {
+    let name: String
+    let amount: Double
+    let category: String
+    let frequency: String
+    let due_month: Int?
+    let due_day: Int?
+    let account_id: Int?
+    let auto_debit: Bool
+    let is_active: Bool
+    let notes: String?
+}
+
+// MARK: - Stock Portfolio Models
+
+struct StockHolding: Codable, Identifiable, Equatable {
+    let id: Int
+    var symbol: String
+    var name: String?
+    var shares: Double
+    var cost_price: Double
+    var currency: String?
+    var notes: String?
+    var current_price: Double?
+    var total_cost: Double?
+    var market_value: Double?
+    var unrealized_pnl: Double?
+    var return_rate: Double?
+    var market_value_twd: Double?
+    var unrealized_pnl_twd: Double?
+}
+
+struct StockPortfolioSummary: Codable, Equatable {
+    var total_market_value_twd: Double = 0
+    var total_cost_twd: Double = 0
+    var total_unrealized_pnl_twd: Double = 0
+    var total_return_rate: Double = 0
+    var usd_to_twd_rate: Double = 32.0
+    var holdings: [StockHolding] = []
+}
+
+struct StockCreateRequest: Codable {
+    let symbol: String
+    let name: String?
+    let shares: Double
+    let cost_price: Double
+    let currency: String?
+    let notes: String?
+}
+
+// MARK: - Credit Card Installment Models
+
+struct InstallmentPlan: Codable, Identifiable, Equatable {
+    let id: Int
+    var name: String
+    var total_amount: Double
+    var total_periods: Int
+    var current_period: Int
+    var monthly_amount: Double
+    var category: String
+    var account_id: Int?
+    var account_name: String?
+    var start_date: String
+    var billing_day: Int
+    var status: String
+    var paid_amount: Double
+    var remaining_amount: Double
+    var progress_percent: Double
+    var next_due_date: String?
+    var next_amount: Double?
+}
+
+struct InstallmentCreateRequest: Codable {
+    let name: String
+    let total_amount: Double
+    let total_periods: Int
+    let category: String
+    let account_id: Int?
+    let start_date: String
+    let billing_day: Int
+    let interest_rate: Double
+    let monthly_fee: Double
+    let notes: String?
+    let auto_record: Bool
+    let record_first_period: Bool
+}
+
+struct GenericActionResponse: Codable {
+    let status: String?
+    let message: String?
+}

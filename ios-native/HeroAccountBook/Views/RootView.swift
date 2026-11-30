@@ -1,0 +1,162 @@
+import SwiftUI
+import UIKit
+
+enum MainTab: Int, Hashable {
+    case dashboard = 0
+    case transactions = 1
+    case assets = 2
+    case trends = 3
+}
+
+struct RootView: View {
+    @EnvironmentObject var store: AppStore
+    @State private var selectedTab: MainTab = .dashboard
+    @State private var showAddTransactionSheet = false
+    @State private var editingTransaction: Transaction?
+    @State private var showAIScannerSheet = false
+    @State private var showSettingsSheet = false
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            TabView(selection: $selectedTab) {
+                DashboardView(
+                    onAddTransaction: {
+                        editingTransaction = nil
+                        showAddTransactionSheet = true
+                    },
+                    onOpenAIScanner: {
+                        showAIScannerSheet = true
+                    },
+                    onOpenSettings: {
+                        showSettingsSheet = true
+                    },
+                    onEditTransaction: { tx in
+                        editingTransaction = tx
+                        showAddTransactionSheet = true
+                    },
+                    onSwitchTab: { tab in
+                        selectedTab = tab
+                    }
+                )
+                .tabItem {
+                    Label("總覽", systemImage: "square.grid.2x2.fill")
+                }
+                .tag(MainTab.dashboard)
+
+                TransactionsView(
+                    onAddTransaction: {
+                        editingTransaction = nil
+                        showAddTransactionSheet = true
+                    },
+                    onEditTransaction: { tx in
+                        editingTransaction = tx
+                        showAddTransactionSheet = true
+                    },
+                    onOpenSettings: {
+                        showSettingsSheet = true
+                    }
+                )
+                .tabItem {
+                    Label("明細", systemImage: "list.bullet.rectangle.portrait.fill")
+                }
+                .tag(MainTab.transactions)
+
+                AssetsAndBillsView(
+                    onOpenAIScanner: {
+                        showAIScannerSheet = true
+                    },
+                    onOpenSettings: {
+                        showSettingsSheet = true
+                    }
+                )
+                .tabItem {
+                    Label("資產帳單", systemImage: "wallet.pass.fill")
+                }
+                .tag(MainTab.assets)
+
+                TrendsAndAdvisorView(
+                    onOpenSettings: {
+                        showSettingsSheet = true
+                    }
+                )
+                .tabItem {
+                    Label("趨勢顧問", systemImage: "chart.xyaxis.line")
+                }
+                .tag(MainTab.trends)
+            }
+
+            // Floating Quick Add Button positioned cleanly above TabBar on bottom-right
+            VStack {
+                Spacer()
+                HStack {
+                    Spacer()
+                    Button {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        editingTransaction = nil
+                        showAddTransactionSheet = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 18, weight: .bold))
+                            Text("記一筆")
+                                .font(.system(size: 15, weight: .bold))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 13)
+                        .background(
+                            LinearGradient(
+                                colors: [store.palette.accent, store.palette.accent.opacity(0.8)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .clipShape(Capsule())
+                        .shadow(color: store.palette.accent.opacity(0.45), radius: 10, x: 0, y: 5)
+                    }
+                    .padding(.trailing, 18)
+                    .padding(.bottom, 64)
+                }
+            }
+
+            // Toast Notification Banner
+            if let msg = store.bannerMessage {
+                HStack(spacing: 10) {
+                    Image(systemName: store.bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundColor(store.bannerIsError ? .yellow : store.palette.secondaryAccent)
+                    Text(msg)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundColor(.white)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.black.opacity(0.88))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(store.bannerIsError ? Color.orange.opacity(0.6) : store.palette.accent.opacity(0.5), lineWidth: 1)
+                        )
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .animation(.spring(response: 0.35, dampingFraction: 0.8), value: store.bannerMessage)
+            }
+        }
+        .sheet(isPresented: $showAddTransactionSheet) {
+            TransactionFormSheet(editingTransaction: editingTransaction)
+                .environmentObject(store)
+        }
+        .sheet(isPresented: $showAIScannerSheet) {
+            AIScannerSheet()
+                .environmentObject(store)
+        }
+        .sheet(isPresented: $showSettingsSheet) {
+            SettingsSheet()
+                .environmentObject(store)
+        }
+    }
+}

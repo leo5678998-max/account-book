@@ -1,0 +1,174 @@
+import SwiftUI
+
+enum AppConstants {
+    static let defaultServerURL = "https://hero-account-book-leo.fly.dev"
+    static let appDisplayName = "英雄記帳"
+    static let appVersion = "3.0.0 Native"
+
+    enum StorageKeys {
+        static let serverURL = "hero.serverURL"
+        static let accessToken = "hero.accessToken"
+        static let currentUsername = "hero.currentUsername"
+        static let currentDisplayName = "hero.currentDisplayName"
+        static let themeStyle = "hero.themeStyle"
+        static let courageAdvisorMode = "hero.courageAdvisorMode"
+    }
+
+    enum TransactionType: String, CaseIterable, Identifiable, Codable {
+        case expense = "EXPENSE"
+        case income = "INCOME"
+        case transfer = "TRANSFER"
+        case refund = "REFUND"
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .expense: return "支出"
+            case .income: return "收入"
+            case .transfer: return "轉帳"
+            case .refund: return "退款"
+            }
+        }
+
+        var iconName: String {
+            switch self {
+            case .expense: return "arrow.up.right.circle.fill"
+            case .income: return "arrow.down.left.circle.fill"
+            case .transfer: return "arrow.left.arrow.right.circle.fill"
+            case .refund: return "arrow.uturn.backward.circle.fill"
+            }
+        }
+
+        var tintColor: Color {
+            switch self {
+            case .expense: return Color(red: 0.96, green: 0.40, blue: 0.52)
+            case .income: return Color(red: 0.20, green: 0.83, blue: 0.60)
+            case .transfer: return Color(red: 0.38, green: 0.65, blue: 0.98)
+            case .refund: return Color(red: 0.98, green: 0.75, blue: 0.24)
+            }
+        }
+    }
+
+    enum AccountType: String, CaseIterable, Identifiable, Codable {
+        case savings = "SAVINGS"
+        case credit = "CREDIT"
+        case cash = "CASH"
+        case investment = "INVESTMENT"
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .savings: return "銀行活存"
+            case .credit: return "信用卡"
+            case .cash: return "現金錢包"
+            case .investment: return "投資帳戶"
+            }
+        }
+
+        var iconName: String {
+            switch self {
+            case .savings: return "building.columns.fill"
+            case .credit: return "creditcard.fill"
+            case .cash: return "banknote.fill"
+            case .investment: return "chart.line.uptrend.xyaxis"
+            }
+        }
+    }
+
+    enum BillStatus {
+        static let pending = "PENDING"
+        static let paid = "PAID"
+    }
+
+    enum RecurringFrequency {
+        static let monthly = "MONTHLY"
+        static let yearly = "YEARLY"
+    }
+
+    enum DocumentType {
+        static let expenseReceipt = "EXPENSE_RECEIPT"
+        static let creditCardBill = "CREDIT_CARD_BILL"
+        static let salarySlip = "SALARY_SLIP"
+    }
+
+    enum ThemeStyle: String, CaseIterable, Identifiable {
+        case courage = "courage"
+        case midnight = "midnight"
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .courage: return "膽小狗英雄（暗黑紫粉）"
+            case .midnight: return "極簡深邃藍（商務現代）"
+            }
+        }
+    }
+
+    static let supportedCurrencies = ["TWD", "USD", "JPY", "EUR", "CNY", "HKD", "KRW"]
+
+    static let defaultCategories: [String] = [
+        "飲食", "日常採買", "交通", "娛樂", "購物",
+        "醫療", "居住", "水電瓦斯", "通訊網路", "保險",
+        "教育學習", "投資理財", "旅遊", "薪資", "獎金", "其他"
+    ]
+
+    static func categoryIcon(for category: String) -> String {
+        if category.contains("飲") || category.contains("餐") || category.contains("食") { return "fork.knife" }
+        if category.contains("採買") || category.contains("超商") || category.contains("日用") { return "cart.fill" }
+        if category.contains("交") || category.contains("車") || category.contains("油") { return "tram.fill" }
+        if category.contains("娛") || category.contains("遊戲") || category.contains("影") { return "gamecontroller.fill" }
+        if category.contains("購") || category.contains("衣") || category.contains("百貨") { return "bag.fill" }
+        if category.contains("醫") || category.contains("藥") || category.contains("健保") { return "cross.case.fill" }
+        if category.contains("居") || category.contains("房") || category.contains("租") { return "house.fill" }
+        if category.contains("水電") || category.contains("瓦斯") { return "bolt.fill" }
+        if category.contains("通訊") || category.contains("網路") || category.contains("電信") { return "wifi" }
+        if category.contains("保") { return "shield.checkered" }
+        if category.contains("教") || category.contains("書") { return "book.fill" }
+        if category.contains("投") || category.contains("股") { return "chart.bar.fill" }
+        if category.contains("旅") { return "airplane" }
+        if category.contains("薪") || category.contains("獎") { return "dollarsign.circle.fill" }
+        return "tag.fill"
+    }
+}
+
+struct ThemePalette {
+    let style: AppConstants.ThemeStyle
+
+    var backgroundPrimary: Color {
+        switch style {
+        case .courage: return Color(red: 0.11, green: 0.08, blue: 0.14)
+        case .midnight: return Color(red: 0.06, green: 0.09, blue: 0.16)
+        }
+    }
+
+    var cardBackground: Color {
+        switch style {
+        case .courage: return Color(red: 0.17, green: 0.12, blue: 0.21)
+        case .midnight: return Color(red: 0.11, green: 0.15, blue: 0.24)
+        }
+    }
+
+    var cardBorder: Color {
+        switch style {
+        case .courage: return Color(red: 0.93, green: 0.45, blue: 0.67).opacity(0.26)
+        case .midnight: return Color(red: 0.38, green: 0.65, blue: 0.98).opacity(0.22)
+        }
+    }
+
+    var accent: Color {
+        switch style {
+        case .courage: return Color(red: 0.93, green: 0.38, blue: 0.64)
+        case .midnight: return Color(red: 0.28, green: 0.58, blue: 0.98)
+        }
+    }
+
+    var secondaryAccent: Color {
+        switch style {
+        case .courage: return Color(red: 0.62, green: 0.89, blue: 0.36)
+        case .midnight: return Color(red: 0.20, green: 0.83, blue: 0.60)
+        }
+    }
+}

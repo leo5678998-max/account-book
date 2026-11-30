@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "courage_cash.png",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

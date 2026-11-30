@@ -1,0 +1,405 @@
+import SwiftUI
+
+struct TransactionsView: View {
+    @EnvironmentObject var store: AppStore
+    let onAddTransaction: () -> Void
+    let onEditTransaction: (Transaction) -> Void
+    let onOpenSettings: () -> Void
+
+    enum SubTab: String, CaseIterable {
+        case ledger = "收支流水帳"
+        case recurring = "固定開銷 & 分期"
+    }
+
+    @State private var subTab: SubTab = .ledger
+    @State private var searchText: String = ""
+    @State private var selectedTypeFilter: String = "ALL"
+    @State private var selectedMonth: String = "ALL"
+    @State private var showAddRecurringSheet = false
+
+    private var availableMonths: [String] {
+        let months = Set(store.transactions.map { $0.yearMonth }.filter { !$0.isEmpty })
+        return ["ALL"] + months.sorted(by: >)
+    }
+
+    private var filteredTransactions: [Transaction] {
+        store.transactions.filter { tx in
+            if selectedTypeFilter != "ALL" && tx.tx_type.uppercased() != selectedTypeFilter {
+                return false
+            }
+            if selectedMonth != "ALL" && tx.yearMonth != selectedMonth {
+                return false
+            }
+            if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                let q = searchText.lowercased()
+                let desc = (tx.description ?? "").lowercased()
+                let cat = tx.category.lowercased()
+                let acc = store.accountName(for: tx.account_id).lowercased()
+                if !desc.contains(q) && !cat.contains(q) && !acc.contains(q) {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+
+    private var filteredExpenseTotal: Double {
+        filteredTransactions.filter { $0.typeEnum == .expense }.reduce(0) { $0 + $1.amount }
+    }
+
+    private var filteredIncomeTotal: Double {
+        filteredTransactions.filter { $0.typeEnum == .income || $0.typeEnum == .refund }.reduce(0) { $0 + $1.amount }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("模式", selection: $subTab) {
+                    ForEach(SubTab.allCases, id: \.self) { item in
+                        Text(item.rawValue).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+
+                if subTab == .ledger {
+                    ledgerContent
+                } else {
+                    recurringAndInstallmentsContent
+                }
+            }
+            .background(store.palette.backgroundPrimary.ignoresSafeArea())
+            .navigationTitle("收支記帳流水帳")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    HStack(spacing: 12) {
+                        if subTab == .recurring {
+                            Button {
+                                showAddRecurringSheet = true
+                            } label: {
+                                Image(systemName: "calendar.badge.plus")
+                            }
+                        }
+                        Button(action: onOpenSettings) {
+                            Image(systemName: "gearshape.fill")
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $showAddRecurringSheet) {
+                AddRecurringExpenseSheet()
+                    .environmentObject(store)
+            }
+        }
+    }
+
+    private var ledgerContent: some View {
+        VStack(spacing: 8) {
+            // Filter Controls
+            VStack(spacing: 8) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        filterChip(title: "全部", value: "ALL")
+                        filterChip(title: "支出", value: "EXPENSE")
+                        filterChip(title: "收入", value: "INCOME")
+                        filterChip(title: "轉帳", value: "TRANSFER")
+                        filterChip(title: "退款", value: "REFUND")
+
+                        Divider().frame(height: 18)
+
+                        Menu {
+                            ForEach(availableMonths, id: \.self) { m in
+                                Button(m == "ALL" ? "全部月份" : m) {
+                                    selectedMonth = m
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "calendar")
+                                Text(selectedMonth == "ALL" ? "全部月份" : selectedMonth)
+                                Image(systemName: "chevron.down")
+                            }
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(store.palette.cardBackground)
+                            .foregroundColor(.white)
+                            .clipShape(Capsule())
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+
+                HStack {
+                    Text("支 \(Formatters.twd(filteredExpenseTotal))")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(AppConstants.TransactionType.expense.tintColor)
+                    Text("|")
+                        .foregroundColor(.secondary)
+                    Text("收 \(Formatters.twd(filteredIncomeTotal))")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(AppConstants.TransactionType.income.tintColor)
+                    Spacer()
+                    Text("\(filteredTransactions.count) 筆")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .padding(.horizontal, 16)
+            }
+
+            if filteredTransactions.isEmpty {
+                Spacer()
+                VStack(spacing: 12) {
+                    Image("CourageEmptyTx")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 130, height: 130)
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    Text("「咦？英雄找遍了地板，沒看到符合條件的交易！」")
+                        .font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                    Button("立即新增一筆", action: onAddTransaction)
+                        .font(.subheadline.weight(.bold))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(store.palette.accent)
+                        .foregroundColor(.white)
+                        .clipShape(Capsule())
+                }
+                .padding(24)
+                Spacer()
+            } else {
+                List {
+                    ForEach(filteredTransactions) { tx in
+                        Button {
+                            onEditTransaction(tx)
+                        } label: {
+                            TransactionRowView(
+                                tx: tx,
+                                accountName: store.accountName(for: tx.account_id)
+                            )
+                        }
+                        .listRowBackground(store.palette.cardBackground)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                Task { await store.deleteTransaction(tx) }
+                            } label: {
+                                Label("刪除", systemImage: "trash.fill")
+                            }
+                        }
+                    }
+                }
+                .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
+                .searchable(text: $searchText, prompt: "搜尋說明、分類、帳戶...")
+                .refreshable {
+                    await store.refreshAll(silent: false)
+                }
+            }
+        }
+    }
+
+    private func filterChip(title: String, value: String) -> some View {
+        let isSelected = selectedTypeFilter == value
+        return Button {
+            selectedTypeFilter = value
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(isSelected ? store.palette.accent : store.palette.cardBackground)
+                .foregroundColor(.white)
+                .clipShape(Capsule())
+        }
+    }
+
+    private var recurringAndInstallmentsContent: some View {
+        List {
+            Section {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("每月固定開銷總計（含年繳攤提）")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Text(Formatters.twd(store.recurringSummary.total_monthly_amount))
+                            .font(.title3.weight(.bold))
+                            .foregroundColor(store.palette.accent)
+                    }
+                    Spacer()
+                    Button {
+                        showAddRecurringSheet = true
+                    } label: {
+                        Label("新增固定開銷", systemImage: "plus.circle.fill")
+                            .font(.caption.weight(.bold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .listRowBackground(store.palette.cardBackground)
+
+                if store.recurringSummary.items.isEmpty {
+                    Text("尚無固定開銷項目（如房租、訂閱服務、保險）")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .listRowBackground(store.palette.cardBackground)
+                } else {
+                    ForEach(store.recurringSummary.items) { item in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.name)
+                                    .font(.subheadline.weight(.semibold))
+                                Text("\(item.frequency == "YEARLY" ? "年繳" : "月繳") · 每月 \(item.due_day ?? 1) 日 · \(item.category)")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 6) {
+                                Text(Formatters.twd(item.amount))
+                                    .font(.subheadline.weight(.bold))
+                                Button("立即扣帳") {
+                                    Task { await store.chargeRecurring(item) }
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                        .listRowBackground(store.palette.cardBackground)
+                        .swipeActions {
+                            Button(role: .destructive) {
+                                Task { await store.deleteRecurring(item) }
+                            } label: {
+                                Label("刪除", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("固定週期開銷")
+            }
+
+            Section {
+                if store.installments.isEmpty {
+                    Text("目前無進行中的信用卡分期計畫")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .listRowBackground(store.palette.cardBackground)
+                } else {
+                    ForEach(store.installments) { plan in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(plan.name)
+                                    .font(.subheadline.weight(.bold))
+                                Spacer()
+                                Text("已繳 \(plan.current_period)/\(plan.total_periods) 期")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(store.palette.secondaryAccent)
+                            }
+                            ProgressView(value: min(max(plan.progress_percent / 100.0, 0), 1))
+                                .tint(store.palette.accent)
+                            HStack {
+                                Text("每期 \(Formatters.twd(plan.monthly_amount)) · 剩餘 \(Formatters.twd(plan.remaining_amount))")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                                Spacer()
+                                if plan.current_period < plan.total_periods {
+                                    Button("認列下期") {
+                                        Task { await store.chargeNextInstallment(plan) }
+                                    }
+                                    .font(.caption2.weight(.semibold))
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .listRowBackground(store.palette.cardBackground)
+                    }
+                }
+            } header: {
+                Text("信用卡分期付款")
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .refreshable {
+            await store.refreshAll(silent: false)
+        }
+    }
+}
+
+struct AddRecurringExpenseSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name = ""
+    @State private var amountText = ""
+    @State private var category = "居住"
+    @State private var frequency = AppConstants.RecurringFrequency.monthly
+    @State private var dueDay = 5
+    @State private var selectedAccountId: Int?
+    @State private var autoDebit = true
+    @State private var isSubmitting = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("基本資訊") {
+                    TextField("項目名稱（例如：Netflix、房租、電話費）", text: $name)
+                    TextField("金額 (NT$)", text: $amountText)
+                        .keyboardType(.decimalPad)
+                    Picker("分類", selection: $category) {
+                        ForEach(store.categories, id: \.self) { cat in
+                            Text(cat).tag(cat)
+                        }
+                    }
+                }
+                Section("扣款週期與帳戶") {
+                    Picker("週期", selection: $frequency) {
+                        Text("每月固定").tag(AppConstants.RecurringFrequency.monthly)
+                        Text("每年固定").tag(AppConstants.RecurringFrequency.yearly)
+                    }
+                    Stepper("每月扣款日：\(dueDay) 日", value: $dueDay, in: 1...31)
+                    Picker("扣款帳戶", selection: $selectedAccountId) {
+                        Text("未指定").tag(Optional<Int>.none)
+                        ForEach(store.accounts) { acc in
+                            Text(acc.name).tag(Optional(acc.id))
+                        }
+                    }
+                    Toggle("到期由雲端排程自動扣款", isOn: $autoDebit)
+                }
+            }
+            .navigationTitle("新增固定開銷")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSubmitting ? "儲存中..." : "儲存") {
+                        guard let amt = Double(amountText), amt > 0, !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+                        isSubmitting = true
+                        Task {
+                            let req = RecurringCreateRequest(
+                                name: name.trimmingCharacters(in: .whitespaces),
+                                amount: amt,
+                                category: category,
+                                frequency: frequency,
+                                due_month: frequency == AppConstants.RecurringFrequency.yearly ? 1 : nil,
+                                due_day: dueDay,
+                                account_id: selectedAccountId ?? store.accounts.first?.id,
+                                auto_debit: autoDebit,
+                                is_active: true,
+                                notes: nil
+                            )
+                            let ok = await store.createRecurring(req)
+                            isSubmitting = false
+                            if ok { dismiss() }
+                        }
+                    }
+                    .disabled(isSubmitting || name.trimmingCharacters(in: .whitespaces).isEmpty || (Double(amountText) ?? 0) <= 0)
+                }
+            }
+        }
+    }
+}

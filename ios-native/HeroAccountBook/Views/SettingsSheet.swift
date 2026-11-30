@@ -1,0 +1,206 @@
+import SwiftUI
+import UIKit
+
+struct SettingsSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var serverURLInput = ""
+    @State private var pingResultText: String?
+    @State private var isPinging = false
+
+    @State private var usernameInput = ""
+    @State private var passwordInput = ""
+    @State private var isLoggingIn = false
+    @State private var authErrorText: String?
+
+    @State private var geminiKeyInput = ""
+    @State private var imapEmailInput = ""
+    @State private var imapPasswordInput = ""
+    @State private var monthlySalaryInput = ""
+    @State private var autoDebitBills = false
+    @State private var autoSalaryIncome = false
+    @State private var isSavingSettings = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("視覺主題風格") {
+                    Picker("App 外觀主題", selection: $store.themeStyle) {
+                        ForEach(AppConstants.ThemeStyle.allCases) { style in
+                            Text(style.title).tag(style)
+                        }
+                    }
+                }
+
+                Section {
+                    TextField("https://hero-account-book-leo.fly.dev", text: $serverURLInput)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+
+                    HStack {
+                        Button(isPinging ? "測速中..." : "儲存並測試雲端連線") {
+                            saveAndPingServer()
+                        }
+                        .fontWeight(.semibold)
+
+                        Spacer()
+                        if let ping = pingResultText {
+                            Text(ping)
+                                .font(.caption.weight(.bold))
+                                .foregroundColor(store.palette.secondaryAccent)
+                        }
+                    }
+                } header: {
+                    Text("Fly.io 雲端伺服器位址")
+                } footer: {
+                    Text("預設已指向您的 24/7 專屬東京節點：\(AppConstants.defaultServerURL)")
+                }
+
+                Section {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Apple Pay 自動記帳捷徑網址")
+                                .font(.subheadline.weight(.medium))
+                            Text("\(APIClient.shared.baseURLString)/")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Button("複製網址") {
+                            UIPasteboard.general.string = "\(APIClient.shared.baseURLString)/"
+                            store.showBanner("已複製永久雲端 Webhook 網址")
+                        }
+                        .buttonStyle(.bordered)
+                        .font(.caption.weight(.bold))
+                    }
+                } header: {
+                    Text("iOS 捷徑自動化 Webhook")
+                }
+
+                Section("帳本使用者登入 / 切換") {
+                    if let user = store.currentUser {
+                        HStack {
+                            Label("目前帳本：\(user.effectiveName) (@\(user.username))", systemImage: "person.crop.circle.badge.checkmark")
+                                .font(.subheadline)
+                            Spacer()
+                        }
+                    }
+
+                    TextField("帳號 (Username)", text: $usernameInput)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("密碼 (Password)", text: $passwordInput)
+
+                    if let err = authErrorText {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundColor(.red)
+                    }
+
+                    Button(isLoggingIn ? "登入驗證中..." : "登入切換帳本") {
+                        performLogin()
+                    }
+                    .disabled(isLoggingIn || usernameInput.isEmpty || passwordInput.isEmpty)
+                }
+
+                Section("雲端自動化與 AI 金鑰配置") {
+                    SecureField("Gemini API Key（留空則維持既有金鑰）", text: $geminiKeyInput)
+                    TextField("Gmail 收信信箱 (IMAP)", text: $imapEmailInput)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                    SecureField("Gmail 16 碼應用程式密碼（留空維持不變）", text: $imapPasswordInput)
+                    TextField("基準月薪 (NT$)", text: $monthlySalaryInput)
+                        .keyboardType(.numberPad)
+                    Toggle("到期自動扣繳信用卡帳單", isOn: $autoDebitBills)
+                    Toggle("每月發薪日自動入帳薪資", isOn: $autoSalaryIncome)
+
+                    Button(isSavingSettings ? "同步設定中..." : "儲存雲端排程與金鑰設定") {
+                        saveCloudSettings()
+                    }
+                    .fontWeight(.bold)
+                    .disabled(isSavingSettings)
+                }
+
+                Section("版本資訊") {
+                    HStack {
+                        Text("英雄記帳 iOS 原生版")
+                        Spacer()
+                        Text(AppConstants.appVersion)
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("系統與雲端設定")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .onAppear {
+                serverURLInput = store.serverURL
+                imapEmailInput = store.settingsStatus.imap_email ?? ""
+                monthlySalaryInput = String(format: "%.0f", store.settingsStatus.monthly_salary)
+                autoDebitBills = store.settingsStatus.auto_debit_bills
+                autoSalaryIncome = store.settingsStatus.auto_salary_income
+            }
+        }
+    }
+
+    private func saveAndPingServer() {
+        let cleaned = serverURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        store.serverURL = cleaned.isEmpty ? AppConstants.defaultServerURL : cleaned
+        isPinging = true
+        pingResultText = nil
+        Task {
+            do {
+                let ms = try await APIClient.shared.pingLatencyMs()
+                pingResultText = "連線正常 (\(ms) ms)"
+                await store.refreshAll(silent: true)
+            } catch {
+                pingResultText = "連線失敗"
+            }
+            isPinging = false
+        }
+    }
+
+    private func performLogin() {
+        authErrorText = nil
+        isLoggingIn = true
+        Task {
+            do {
+                try await store.login(username: usernameInput, password: passwordInput)
+                passwordInput = ""
+            } catch {
+                authErrorText = error.localizedDescription
+            }
+            isLoggingIn = false
+        }
+    }
+
+    private func saveCloudSettings() {
+        isSavingSettings = true
+        var req = SettingsUpdateRequest()
+        if !geminiKeyInput.trimmingCharacters(in: .whitespaces).isEmpty {
+            req.gemini_api_key = geminiKeyInput.trimmingCharacters(in: .whitespaces)
+        }
+        if !imapEmailInput.trimmingCharacters(in: .whitespaces).isEmpty {
+            req.imap_email = imapEmailInput.trimmingCharacters(in: .whitespaces)
+        }
+        if !imapPasswordInput.trimmingCharacters(in: .whitespaces).isEmpty {
+            req.imap_app_password = imapPasswordInput.trimmingCharacters(in: .whitespaces)
+        }
+        if let sal = Double(monthlySalaryInput), sal > 0 {
+            req.monthly_salary = sal
+        }
+        req.auto_debit_bills = autoDebitBills
+        req.auto_salary_income = autoSalaryIncome
+
+        Task {
+            _ = await store.updateSettings(req)
+            isSavingSettings = false
+        }
+    }
+}

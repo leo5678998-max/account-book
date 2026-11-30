@@ -1,0 +1,478 @@
+import SwiftUI
+
+struct AssetsAndBillsView: View {
+    @EnvironmentObject var store: AppStore
+    let onOpenAIScanner: () -> Void
+    let onOpenSettings: () -> Void
+
+    enum SectionTab: String, CaseIterable {
+        case accounts = "資金帳戶"
+        case bills = "信用卡帳單"
+        case stocks = "股票投資"
+    }
+
+    @State private var selectedSection: SectionTab = .accounts
+    @State private var showAddAccountSheet = false
+    @State private var editingAccount: Account?
+    @State private var showAddStockSheet = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("區塊", selection: $selectedSection) {
+                    ForEach(SectionTab.allCases, id: \.self) { sec in
+                        Text(sec.rawValue).tag(sec)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+
+                switch selectedSection {
+                case .accounts:
+                    accountsList
+                case .bills:
+                    billsList
+                case .stocks:
+                    stocksList
+                }
+            }
+            .background(store.palette.backgroundPrimary.ignoresSafeArea())
+            .navigationTitle("資產與帳單管理")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    HStack(spacing: 12) {
+                        if selectedSection == .accounts {
+                            Button {
+                                editingAccount = nil
+                                showAddAccountSheet = true
+                            } label: {
+                                Image(systemName: "plus.circle.fill")
+                            }
+                        } else if selectedSection == .stocks {
+                            Button {
+                                showAddStockSheet = true
+                            } label: {
+                                Image(systemName: "plus.circle.fill")
+                            }
+                        }
+                        Button(action: onOpenSettings) {
+                            Image(systemName: "gearshape.fill")
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $showAddAccountSheet) {
+                AccountFormSheet(editingAccount: editingAccount)
+                    .environmentObject(store)
+            }
+            .sheet(isPresented: $showAddStockSheet) {
+                StockFormSheet()
+                    .environmentObject(store)
+            }
+        }
+    }
+
+    private var accountsList: some View {
+        List {
+            Section {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("銀行活存與現金總計")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Text(Formatters.twd(store.liquidCashBalance))
+                            .font(.title2.weight(.bold))
+                            .foregroundColor(store.palette.secondaryAccent)
+                    }
+                    Spacer()
+                    Button {
+                        editingAccount = nil
+                        showAddAccountSheet = true
+                    } label: {
+                        Label("新增帳戶", systemImage: "plus")
+                            .font(.caption.weight(.bold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .listRowBackground(store.palette.cardBackground)
+            }
+
+            Section("所有帳戶 (\(store.accounts.count))") {
+                ForEach(store.accounts) { acc in
+                    Button {
+                        editingAccount = acc
+                        showAddAccountSheet = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: acc.typeEnum.iconName)
+                                .font(.system(size: 18))
+                                .foregroundColor(store.palette.accent)
+                                .frame(width: 38, height: 38)
+                                .background(store.palette.accent.opacity(0.15))
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(acc.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundColor(.white)
+                                    if acc.is_dbs_default_debit == true {
+                                        Text("預設扣款")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(store.palette.accent.opacity(0.25))
+                                            .foregroundColor(store.palette.accent)
+                                            .clipShape(Capsule())
+                                    }
+                                }
+                                Text("\(acc.typeEnum.title) · \(acc.currency)")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Text(Formatters.currency(acc.balance, code: acc.currency))
+                                .font(.subheadline.weight(.bold))
+                                .foregroundColor(acc.balance >= 0 ? .white : .red)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .listRowBackground(store.palette.cardBackground)
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            Task { await store.deleteAccount(id: acc.id) }
+                        } label: {
+                            Label("刪除", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .refreshable {
+            await store.refreshAll(silent: false)
+        }
+    }
+
+    private var billsList: some View {
+        List {
+            Section {
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await store.syncGmailBills() }
+                    } label: {
+                        Label("從信箱同步帳單", systemImage: "envelope.arrow.triangle.branch.fill")
+                            .font(.caption.weight(.bold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    Button(action: onOpenAIScanner) {
+                        Label("上傳 PDF 帳單", systemImage: "doc.viewfinder.fill")
+                            .font(.caption.weight(.bold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .listRowBackground(store.palette.cardBackground)
+            }
+
+            Section("信用卡電子帳單 (\(store.bills.count))") {
+                if store.bills.isEmpty {
+                    Text("目前尚無信用卡帳單紀錄")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .listRowBackground(store.palette.cardBackground)
+                } else {
+                    ForEach(store.bills) { bill in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(bill.bank_name)
+                                    .font(.subheadline.weight(.bold))
+                                if let m = bill.statement_month {
+                                    Text(m)
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                Text(bill.isPaid ? "已繳清" : "待繳款")
+                                    .font(.caption2.weight(.bold))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(bill.isPaid ? Color.green.opacity(0.2) : Color.orange.opacity(0.22))
+                                    .foregroundColor(bill.isPaid ? .green : .orange)
+                                    .clipShape(Capsule())
+                            }
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("應繳總額：\(Formatters.twd(bill.total_amount))")
+                                        .font(.subheadline.weight(.semibold))
+                                    Text("繳款截止日：\(bill.due_date)")
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                if !bill.isPaid {
+                                    Menu {
+                                        ForEach(store.accounts.filter { $0.typeEnum != .credit }) { acc in
+                                            Button("從【\(acc.name)】扣款") {
+                                                Task { await store.payBill(bill, accountId: acc.id) }
+                                            }
+                                        }
+                                    } label: {
+                                        Text("立即繳款")
+                                            .font(.caption.weight(.bold))
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(store.palette.accent)
+                                            .foregroundColor(.white)
+                                            .clipShape(Capsule())
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .listRowBackground(store.palette.cardBackground)
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .refreshable {
+            await store.refreshAll(silent: false)
+        }
+    }
+
+    private var stocksList: some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("投資組合總市值 (TWD)")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Text(Formatters.twd(store.stockPortfolio.total_market_value_twd))
+                                .font(.title2.weight(.bold))
+                        }
+                        Spacer()
+                        Button {
+                            Task { await store.refreshStocks() }
+                        } label: {
+                            Label("更新報價", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.caption.weight(.bold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+
+                    HStack {
+                        let pnl = store.stockPortfolio.total_unrealized_pnl_twd
+                        Text("未實現損益：\(Formatters.twd(pnl, showSign: true)) (\(String(format: "%+.2f%%", store.stockPortfolio.total_return_rate)))")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(pnl >= 0 ? Color(red: 0.96, green: 0.40, blue: 0.52) : Color(red: 0.20, green: 0.83, blue: 0.60))
+                        Spacer()
+                        Text("USD/TWD: \(String(format: "%.2f", store.stockPortfolio.usd_to_twd_rate))")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .listRowBackground(store.palette.cardBackground)
+            }
+
+            Section("持股明細 (\(store.stockPortfolio.holdings.count))") {
+                if store.stockPortfolio.holdings.isEmpty {
+                    Text("尚無股票部位，點選右上角「+」新增台股（如 2330.TW）或美股（如 NVDA、VOO）")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .listRowBackground(store.palette.cardBackground)
+                } else {
+                    ForEach(store.stockPortfolio.holdings) { st in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("\(st.symbol) \(st.name ?? "")")
+                                    .font(.subheadline.weight(.bold))
+                                Text("\(String(format: "%.2f", st.shares)) 股 · 均價 \(String(format: "%.2f", st.cost_price))")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 3) {
+                                Text(Formatters.twd(st.market_value_twd ?? 0))
+                                    .font(.subheadline.weight(.bold))
+                                let pnl = st.unrealized_pnl_twd ?? 0
+                                Text("\(Formatters.twd(pnl, showSign: true)) (\(String(format: "%+.1f%%", st.return_rate ?? 0)))")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundColor(pnl >= 0 ? Color(red: 0.96, green: 0.40, blue: 0.52) : Color(red: 0.20, green: 0.83, blue: 0.60))
+                            }
+                        }
+                        .listRowBackground(store.palette.cardBackground)
+                        .swipeActions {
+                            Button(role: .destructive) {
+                                Task { await store.deleteStock(st) }
+                            } label: {
+                                Label("刪除", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .refreshable {
+            await store.refreshAll(silent: false)
+        }
+    }
+}
+
+struct AccountFormSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    let editingAccount: Account?
+
+    @State private var name = ""
+    @State private var accountType: AppConstants.AccountType = .savings
+    @State private var balanceText = "0"
+    @State private var currency = "TWD"
+    @State private var isDefaultDebit = false
+    @State private var isSaving = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("帳戶資訊") {
+                    TextField("帳戶名稱（如：台新 Richart、星展活存、現金錢包）", text: $name)
+                    Picker("帳戶類型", selection: $accountType) {
+                        ForEach(AppConstants.AccountType.allCases) { t in
+                            Text(t.title).tag(t)
+                        }
+                    }
+                    Picker("幣別", selection: $currency) {
+                        ForEach(AppConstants.supportedCurrencies, id: \.self) { c in
+                            Text(c).tag(c)
+                        }
+                    }
+                    TextField("目前餘額", text: $balanceText)
+                        .keyboardType(.numbersAndPunctuation)
+                    Toggle("設為信用卡帳單預設扣款帳戶", isOn: $isDefaultDebit)
+                }
+            }
+            .navigationTitle(editingAccount == nil ? "新增帳戶" : "編輯帳戶")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("儲存") {
+                        let bal = Double(balanceText) ?? 0
+                        isSaving = true
+                        Task {
+                            let ok: Bool
+                            if let existing = editingAccount {
+                                ok = await store.updateAccount(
+                                    id: existing.id,
+                                    req: AccountUpdateRequest(
+                                        name: name,
+                                        account_type: accountType.rawValue,
+                                        balance: bal,
+                                        account_number: existing.account_number,
+                                        is_dbs_default_debit: isDefaultDebit
+                                    )
+                                )
+                            } else {
+                                ok = await store.createAccount(
+                                    AccountCreateRequest(
+                                        name: name,
+                                        account_type: accountType.rawValue,
+                                        balance: bal,
+                                        currency: currency,
+                                        account_number: nil,
+                                        is_dbs_default_debit: isDefaultDebit
+                                    )
+                                )
+                            }
+                            isSaving = false
+                            if ok { dismiss() }
+                        }
+                    }
+                    .disabled(isSaving || name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .onAppear {
+                if let acc = editingAccount {
+                    name = acc.name
+                    accountType = acc.typeEnum
+                    balanceText = String(format: "%.0f", acc.balance)
+                    currency = acc.currency
+                    isDefaultDebit = acc.is_dbs_default_debit ?? false
+                }
+            }
+        }
+    }
+}
+
+struct StockFormSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var symbol = ""
+    @State private var name = ""
+    @State private var sharesText = ""
+    @State private var costPriceText = ""
+    @State private var currency = "TWD"
+    @State private var isSaving = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("新增台美股部位") {
+                    TextField("股票代號（台股如 2330.TW / 美股如 NVDA）", text: $symbol)
+                        .textInputAutocapitalization(.characters)
+                    TextField("顯示名稱（選填，如：台積電）", text: $name)
+                    Picker("計價幣別", selection: $currency) {
+                        Text("TWD (台幣)").tag("TWD")
+                        Text("USD (美元)").tag("USD")
+                    }
+                    TextField("持有股數", text: $sharesText)
+                        .keyboardType(.decimalPad)
+                    TextField("平均買入成本單價", text: $costPriceText)
+                        .keyboardType(.decimalPad)
+                }
+            }
+            .navigationTitle("新增股票持股")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("儲存") {
+                        guard let sh = Double(sharesText), sh > 0,
+                              let cp = Double(costPriceText), cp >= 0 else { return }
+                        isSaving = true
+                        Task {
+                            let ok = await store.addStock(
+                                StockCreateRequest(
+                                    symbol: symbol.trimmingCharacters(in: .whitespaces).uppercased(),
+                                    name: name.isEmpty ? nil : name,
+                                    shares: sh,
+                                    cost_price: cp,
+                                    currency: currency,
+                                    notes: nil
+                                )
+                            )
+                            isSaving = false
+                            if ok { dismiss() }
+                        }
+                    }
+                    .disabled(isSaving || symbol.trimmingCharacters(in: .whitespaces).isEmpty || (Double(sharesText) ?? 0) <= 0)
+                }
+            }
+        }
+    }
+}
