@@ -21,10 +21,50 @@ struct SettingsSheet: View {
     @State private var autoDebitBills = false
     @State private var autoSalaryIncome = false
     @State private var isSavingSettings = false
+    @State private var showPaymentMethodsSheet = false
+    @State private var showOnboardingWizard = false
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Picker("記帳模式", selection: Binding(
+                        get: { store.appMode },
+                        set: { newMode in
+                            Task { await store.switchAppMode(newMode) }
+                        }
+                    )) {
+                        ForEach(AppConstants.AppUsageMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+
+                    Button {
+                        showPaymentMethodsSheet = true
+                    } label: {
+                        HStack {
+                            Label("支付方式與扣款帳戶綁定", systemImage: "creditcard.and.123")
+                            Spacer()
+                            Text("\(store.paymentMethods.count) 組")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    Button {
+                        showOnboardingWizard = true
+                    } label: {
+                        Label("重新執行初始設定引導精靈", systemImage: "sparkles.rectangle.stack.fill")
+                    }
+                } header: {
+                    Text("記帳模式與支付綁定")
+                } footer: {
+                    Text(store.appMode.subtitle)
+                }
+
                 Section("視覺主題風格") {
                     Picker("App 外觀主題", selection: $store.themeStyle) {
                         ForEach(AppConstants.ThemeStyle.allCases) { style in
@@ -145,6 +185,14 @@ struct SettingsSheet: View {
                 monthlySalaryInput = String(format: "%.0f", store.settingsStatus.monthly_salary)
                 autoDebitBills = store.settingsStatus.auto_debit_bills
                 autoSalaryIncome = store.settingsStatus.auto_salary_income
+            }
+            .sheet(isPresented: $showPaymentMethodsSheet) {
+                PaymentMethodsManageSheet()
+                    .environmentObject(store)
+            }
+            .sheet(isPresented: $showOnboardingWizard) {
+                OnboardingWizardView()
+                    .environmentObject(store)
             }
         }
     }

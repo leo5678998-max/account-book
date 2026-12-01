@@ -76,7 +76,9 @@ struct TrendsAndAdvisorView: View {
                 if let trends = store.monthlyTrends {
                     kpiSummaryGrid(trends.summary)
                     incomeVsExpenseChartCard(trends.months_data)
-                    netWorthTrajectoryCard(trends.months_data)
+                    if !store.isExpenseOnlyMode {
+                        netWorthTrajectoryCard(trends.months_data)
+                    }
                     monthlyBreakdownCard(trends.months_data)
                 } else {
                     ProgressView("載入雲端統計報表中...")
@@ -93,9 +95,15 @@ struct TrendsAndAdvisorView: View {
 
     private func kpiSummaryGrid(_ summary: TrendsSummary) -> some View {
         HStack(spacing: 10) {
-            kpiBox(title: "月均收入", value: Formatters.compactTWD(summary.avg_monthly_income), color: AppConstants.TransactionType.income.tintColor)
-            kpiBox(title: "月均支出", value: Formatters.compactTWD(summary.avg_monthly_expense), color: AppConstants.TransactionType.expense.tintColor)
-            kpiBox(title: "本月儲蓄率", value: String(format: "%.1f%%", summary.current_month_savings_rate), color: store.palette.secondaryAccent)
+            if store.isExpenseOnlyMode {
+                kpiBox(title: "本月支出", value: Formatters.compactTWD(summary.current_month_expense), color: AppConstants.TransactionType.expense.tintColor)
+                kpiBox(title: "月均支出", value: Formatters.compactTWD(summary.avg_monthly_expense), color: store.palette.accent)
+                kpiBox(title: "較上月增減", value: String(format: "%+.1f%%", summary.expense_mom_pct), color: summary.expense_mom_pct <= 0 ? store.palette.secondaryAccent : .orange)
+            } else {
+                kpiBox(title: "月均收入", value: Formatters.compactTWD(summary.avg_monthly_income), color: AppConstants.TransactionType.income.tintColor)
+                kpiBox(title: "月均支出", value: Formatters.compactTWD(summary.avg_monthly_expense), color: AppConstants.TransactionType.expense.tintColor)
+                kpiBox(title: "本月儲蓄率", value: String(format: "%.1f%%", summary.current_month_savings_rate), color: store.palette.secondaryAccent)
+            }
         }
     }
 
@@ -118,17 +126,19 @@ struct TrendsAndAdvisorView: View {
 
     private func incomeVsExpenseChartCard(_ items: [MonthlyTrendItem]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("各月收支對比")
+            Text(store.isExpenseOnlyMode ? "各月消費支出趨勢" : "各月收支對比")
                 .font(.subheadline.weight(.bold))
 
             Chart {
                 ForEach(items) { item in
-                    BarMark(
-                        x: .value("月份", item.label),
-                        y: .value("金額", item.income)
-                    )
-                    .foregroundStyle(AppConstants.TransactionType.income.tintColor)
-                    .position(by: .value("類別", "收入"))
+                    if !store.isExpenseOnlyMode {
+                        BarMark(
+                            x: .value("月份", item.label),
+                            y: .value("金額", item.income)
+                        )
+                        .foregroundStyle(AppConstants.TransactionType.income.tintColor)
+                        .position(by: .value("類別", "收入"))
+                    }
 
                     BarMark(
                         x: .value("月份", item.label),

@@ -61,18 +61,20 @@ struct RootView: View {
                 }
                 .tag(MainTab.transactions)
 
-                AssetsAndBillsView(
-                    onOpenAIScanner: {
-                        showAIScannerSheet = true
-                    },
-                    onOpenSettings: {
-                        showSettingsSheet = true
+                if !store.isExpenseOnlyMode {
+                    AssetsAndBillsView(
+                        onOpenAIScanner: {
+                            showAIScannerSheet = true
+                        },
+                        onOpenSettings: {
+                            showSettingsSheet = true
+                        }
+                    )
+                    .tabItem {
+                        Label("資產帳單", systemImage: "wallet.pass.fill")
                     }
-                )
-                .tabItem {
-                    Label("資產帳單", systemImage: "wallet.pass.fill")
+                    .tag(MainTab.assets)
                 }
-                .tag(MainTab.assets)
 
                 TrendsAndAdvisorView(
                     onOpenSettings: {
@@ -157,6 +159,15 @@ struct RootView: View {
         .sheet(isPresented: $showSettingsSheet) {
             SettingsSheet()
                 .environmentObject(store)
+        }
+        .fullScreenCover(isPresented: $store.shouldPresentOnboarding) {
+            OnboardingWizardView()
+                .environmentObject(store)
+        }
+        .onChange(of: store.appMode) { newMode in
+            if newMode == .expenseOnly && selectedTab == .assets {
+                selectedTab = .dashboard
+            }
         }
     }
 }

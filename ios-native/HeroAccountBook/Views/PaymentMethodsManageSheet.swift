@@ -1,0 +1,227 @@
+import SwiftUI
+
+struct PaymentMethodsManageSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var draftMethods: [PaymentMethodItem] = []
+    @State private var showAddDialog = false
+    @State private var newMethodName = ""
+    @State private var newMethodIcon = "creditcard.fill"
+    @State private var newMethodAccountId: Int = 0
+    @State private var newMethodKeywords = ""
+    @State private var isSaving = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("支付方式自動連動扣款帳戶", systemImage: "link.badge.plus")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundColor(store.palette.secondaryAccent)
+                        Text("設定完成後，無論是在 App 內點選支付方式手動記帳，或是由 iPhone 捷徑推播觸發自動記帳，系統都會自動從對應的綁定帳戶扣款。")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                    .listRowBackground(store.palette.cardBackground)
+                }
+
+                Section("已設定的支付方式 (\(draftMethods.count))") {
+                    ForEach($draftMethods) { $pm in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 10) {
+                                Image(systemName: pm.icon)
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundColor(store.palette.accent)
+                                    .frame(width: 34, height: 34)
+                                    .background(store.palette.accent.opacity(0.15))
+                                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                                TextField("支付名稱", text: $pm.name)
+                                    .font(.subheadline.weight(.bold))
+
+                                Spacer()
+
+                                Button {
+                                    setDefault(id: pm.id)
+                                } label: {
+                                    Text(pm.is_default ? "預設" : "設為預設")
+                                        .font(.caption2.weight(.bold))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(pm.is_default ? store.palette.accent : Color.white.opacity(0.08))
+                                        .foregroundColor(.white)
+                                        .clipShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            if !store.accounts.isEmpty {
+                                HStack {
+                                    Text("扣款帳戶")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                    Spacer()
+                                    Picker("扣款帳戶", selection: $pm.account_id) {
+                                        ForEach(store.accounts) { acc in
+                                            Text(acc.name).tag(acc.id)
+                                        }
+                                    }
+                                    .labelsHidden()
+                                }
+                            }
+
+                            HStack {
+                                Text("捷徑匹配關鍵字")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                                TextField("選填，逗號分隔（如：國泰, 8899）", text: Binding(
+                                    get: { pm.keywords.joined(separator: ", ") },
+                                    set: { raw in
+                                        pm.keywords = raw
+                                            .split(separator: ",")
+                                            .map { $0.trimmingCharacters(in: .whitespaces) }
+                                            .filter { !$0.isEmpty }
+                                    }
+                                ))
+                                .font(.caption)
+                                .multilineTextAlignment(.trailing)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .listRowBackground(store.palette.cardBackground)
+                    }
+                    .onDelete { offsets in
+                        draftMethods.remove(atOffsets: offsets)
+                        ensureOneDefault()
+                    }
+
+                    Button {
+                        newMethodName = ""
+                        newMethodKeywords = ""
+                        newMethodIcon = "creditcard.fill"
+                        newMethodAccountId = store.accounts.first?.id ?? 0
+                        showAddDialog = true
+                    } label: {
+                        Label("新增自訂支付方式（如：台新 GoGo、悠遊付）", systemImage: "plus.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(store.palette.accent)
+                    }
+                    .listRowBackground(store.palette.cardBackground)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(store.palette.backgroundPrimary.ignoresSafeArea())
+            .navigationTitle("支付方式與扣款設定")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "儲存中..." : "儲存") {
+                        saveAll()
+                    }
+                    .fontWeight(.bold)
+                    .disabled(isSaving || draftMethods.isEmpty)
+                }
+            }
+            .onAppear {
+                if store.paymentMethods.isEmpty {
+                    let fallbackId = store.accounts.first?.id ?? 1
+                    draftMethods = [
+                        PaymentMethodItem(id: "pm_cash", name: "現金", icon: "banknote.fill", account_id: fallbackId, account_name: nil, keywords: ["現金"], deduct_immediately: true, is_default: true),
+                        PaymentMethodItem(id: "pm_linepay", name: "LINE Pay", icon: "qrcode.viewfinder", account_id: fallbackId, account_name: nil, keywords: ["line pay"], deduct_immediately: true, is_default: false),
+                        PaymentMethodItem(id: "pm_applepay", name: "Apple Pay", icon: "creditcard.and.123", account_id: fallbackId, account_name: nil, keywords: ["apple pay"], deduct_immediately: true, is_default: false)
+                    ]
+                } else {
+                    draftMethods = store.paymentMethods
+                }
+            }
+            .sheet(isPresented: $showAddDialog) {
+                addPaymentMethodSheet
+            }
+        }
+    }
+
+    private var addPaymentMethodSheet: some View {
+        NavigationStack {
+            Form {
+                Section("支付方式資訊") {
+                    TextField("名稱（例如：Apple Pay 國泰 CUBE、全支付）", text: $newMethodName)
+                    Picker("圖示", selection: $newMethodIcon) {
+                        ForEach(AppConstants.paymentMethodIconOptions, id: \.icon) { opt in
+                            Label(opt.label, systemImage: opt.icon).tag(opt.icon)
+                        }
+                    }
+                    if !store.accounts.isEmpty {
+                        Picker("綁定扣款帳戶", selection: $newMethodAccountId) {
+                            ForEach(store.accounts) { acc in
+                                Text(acc.name).tag(acc.id)
+                            }
+                        }
+                    }
+                    TextField("自動比對關鍵字（選填，逗號分隔，如：國泰, 1234）", text: $newMethodKeywords)
+                }
+            }
+            .navigationTitle("新增支付方式")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showAddDialog = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("加入") {
+                        let trimmed = newMethodName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { return }
+                        let kws = newMethodKeywords
+                            .split(separator: ",")
+                            .map { $0.trimmingCharacters(in: .whitespaces) }
+                            .filter { !$0.isEmpty }
+                        let item = PaymentMethodItem(
+                            id: "pm_\(UUID().uuidString.prefix(8).lowercased())",
+                            name: trimmed,
+                            icon: newMethodIcon,
+                            account_id: newMethodAccountId > 0 ? newMethodAccountId : (store.accounts.first?.id ?? 1),
+                            account_name: nil,
+                            keywords: kws.isEmpty ? [trimmed.lowercased()] : kws,
+                            deduct_immediately: true,
+                            is_default: draftMethods.isEmpty
+                        )
+                        draftMethods.append(item)
+                        showAddDialog = false
+                    }
+                    .disabled(newMethodName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+
+    private func setDefault(id: String) {
+        for idx in draftMethods.indices {
+            draftMethods[idx].is_default = (draftMethods[idx].id == id)
+        }
+    }
+
+    private func ensureOneDefault() {
+        guard !draftMethods.isEmpty else { return }
+        if !draftMethods.contains(where: { $0.is_default }) {
+            draftMethods[0].is_default = true
+        }
+    }
+
+    private func saveAll() {
+        isSaving = true
+        Task {
+            let ok = await store.savePaymentMethods(draftMethods)
+            isSaving = false
+            if ok {
+                dismiss()
+            }
+        }
+    }
+}

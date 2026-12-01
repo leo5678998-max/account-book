@@ -10,6 +10,9 @@ struct CachedAppSnapshot: Codable {
     var categories: [String] = AppConstants.defaultCategories
     var pendingOfflineTransactions: [PendingOfflineTransaction] = []
     var lastSyncedAt: String?
+    var appModeRaw: String?
+    var onboardingCompleted: Bool?
+    var paymentMethods: [PaymentMethodItem]?
 }
 
 final class LocalCacheStore {

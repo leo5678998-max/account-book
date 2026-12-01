@@ -12,14 +12,24 @@ struct DashboardView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    heroNetWorthCard
-                    quickActionsRow
-                    currentMonthSummaryCard
-                    if !store.pendingOfflineTransactions.isEmpty {
-                        offlineQueueCard
+                    if store.isExpenseOnlyMode {
+                        expenseOnlyHeroCard
+                        quickActionsRow
+                        if !store.pendingOfflineTransactions.isEmpty {
+                            offlineQueueCard
+                        }
+                        expenseTopCategoriesCard
+                        recentTransactionsCard
+                    } else {
+                        heroNetWorthCard
+                        quickActionsRow
+                        currentMonthSummaryCard
+                        if !store.pendingOfflineTransactions.isEmpty {
+                            offlineQueueCard
+                        }
+                        accountsSnapshotCard
+                        recentTransactionsCard
                     }
-                    accountsSnapshotCard
-                    recentTransactionsCard
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -61,6 +71,111 @@ struct DashboardView: View {
     }
 
     // MARK: - Subviews
+
+    private var expenseOnlyHeroCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 14) {
+                Image("CourageCash")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 60, height: 60)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(store.palette.accent.opacity(0.6), lineWidth: 1.5)
+                    )
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("本月累積總支出 (\(store.currentMonthKey))")
+                        .font(.caption)
+                        .foregroundColor(.white.opacity(0.75))
+                    Text(Formatters.twd(store.currentMonthExpense))
+                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                        .minimumScaleFactor(0.7)
+                        .lineLimit(1)
+                    Text(store.lastSyncedText)
+                        .font(.caption2)
+                        .foregroundColor(.white.opacity(0.55))
+                }
+                Spacer(minLength: 0)
+            }
+
+            Divider().background(Color.white.opacity(0.15))
+
+            HStack(spacing: 12) {
+                metricPill(title: "今日消費", value: Formatters.twd(store.todayExpense), color: AppConstants.TransactionType.expense.tintColor)
+                metricPill(title: "本月筆數", value: "\(store.currentMonthExpenseCount) 筆", color: store.palette.secondaryAccent)
+            }
+        }
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            store.palette.cardBackground,
+                            store.palette.accent.opacity(0.22)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(store.palette.cardBorder, lineWidth: 1)
+                )
+        )
+    }
+
+    private var expenseTopCategoriesCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("本月前三大開銷分類", systemImage: "chart.bar.fill")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Button {
+                    onSwitchTab(.trends)
+                } label: {
+                    Text("詳細圖表 ›")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(store.palette.accent)
+                }
+            }
+
+            let topCats = store.currentMonthTopCategories
+            if topCats.isEmpty {
+                Text("本月尚無支出紀錄")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .padding(.vertical, 6)
+            } else {
+                ForEach(topCats, id: \.category) { item in
+                    VStack(spacing: 5) {
+                        HStack {
+                            Label(item.category, systemImage: AppConstants.categoryIcon(for: item.category))
+                                .font(.caption.weight(.semibold))
+                            Spacer()
+                            Text("\(Formatters.twd(item.amount)) (\(Int(item.pct))%)")
+                                .font(.caption.weight(.bold))
+                        }
+                        ProgressView(value: min(max(item.pct / 100.0, 0), 1))
+                            .tint(store.palette.accent)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(store.palette.cardBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(store.palette.cardBorder, lineWidth: 1)
+                )
+        )
+    }
 
     private var heroNetWorthCard: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -147,18 +262,20 @@ struct DashboardView: View {
             )
             quickActionButton(
                 title: "AI 掃單據",
-                subtitle: "發票/帳單辨識",
+                subtitle: "發票/收據辨識",
                 icon: "doc.viewfinder.fill",
                 tint: .purple,
                 action: onOpenAIScanner
             )
-            quickActionButton(
-                title: "同步帳單",
-                subtitle: "IMAP 電子帳單",
-                icon: "envelope.badge.fill",
-                tint: .teal
-            ) {
-                Task { await store.syncGmailBills() }
+            if !store.isExpenseOnlyMode {
+                quickActionButton(
+                    title: "同步帳單",
+                    subtitle: "IMAP 電子帳單",
+                    icon: "envelope.badge.fill",
+                    tint: .teal
+                ) {
+                    Task { await store.syncGmailBills() }
+                }
             }
         }
     }
@@ -404,10 +521,12 @@ struct TransactionRowView: View {
                         .padding(.vertical, 2)
                         .background(Color.white.opacity(0.08))
                         .clipShape(Capsule())
-                    Text(accountName)
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
+                    if accountName != "日常支出總帳" {
+                        Text(accountName)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
 

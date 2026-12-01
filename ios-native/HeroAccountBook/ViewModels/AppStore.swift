@@ -40,6 +40,21 @@ final class AppStore: ObservableObject {
         }
     }
 
+    @Published var appMode: AppConstants.AppUsageMode {
+        didSet {
+            UserDefaults.standard.set(appMode.rawValue, forKey: AppConstants.StorageKeys.appUsageMode)
+        }
+    }
+
+    @Published var onboardingCompleted: Bool {
+        didSet {
+            UserDefaults.standard.set(onboardingCompleted, forKey: AppConstants.StorageKeys.onboardingCompleted)
+        }
+    }
+
+    @Published var shouldPresentOnboarding: Bool = false
+    @Published var paymentMethods: [PaymentMethodItem] = []
+
     @Published var advisorMessages: [AdvisorHistoryMessage] = []
 
     var palette: ThemePalette {
@@ -90,6 +105,35 @@ final class AppStore: ObservableObject {
         currentMonthIncome - currentMonthExpense
     }
 
+    var todayExpense: Double {
+        let todayPrefix = Formatters.toAPIDateOnly(Date())
+        return transactions
+            .filter { $0.date.hasPrefix(todayPrefix) && $0.typeEnum == .expense }
+            .reduce(0.0) { $0 + $1.amount }
+    }
+
+    var currentMonthExpenseCount: Int {
+        transactions.filter { $0.yearMonth == currentMonthKey && $0.typeEnum == .expense }.count
+    }
+
+    var currentMonthTopCategories: [(category: String, amount: Double, pct: Double)] {
+        let monthExpenses = transactions.filter { $0.yearMonth == currentMonthKey && $0.typeEnum == .expense }
+        let total = monthExpenses.reduce(0.0) { $0 + $1.amount }
+        guard total > 0 else { return [] }
+        var grouped: [String: Double] = [:]
+        for tx in monthExpenses {
+            grouped[tx.category, default: 0] += tx.amount
+        }
+        return grouped
+            .sorted { $0.value > $1.value }
+            .prefix(3)
+            .map { (category: $0.key, amount: $0.value, pct: ($0.value / total) * 100.0) }
+    }
+
+    var isExpenseOnlyMode: Bool {
+        appMode == .expenseOnly
+    }
+
     func accountName(for id: Int?) -> String {
         guard let id = id else { return "未指定帳戶" }
         return accounts.first(where: { $0.id == id })?.name ?? "帳戶 #\(id)"
@@ -109,6 +153,10 @@ final class AppStore: ObservableObject {
 
         let savedURL = UserDefaults.standard.string(forKey: AppConstants.StorageKeys.serverURL) ?? AppConstants.defaultServerURL
         self.serverURL = savedURL.isEmpty ? AppConstants.defaultServerURL : savedURL
+
+        let savedMode = UserDefaults.standard.string(forKey: AppConstants.StorageKeys.appUsageMode) ?? AppConstants.AppUsageMode.fullAsset.rawValue
+        self.appMode = AppConstants.AppUsageMode(rawValue: savedMode) ?? .fullAsset
+        self.onboardingCompleted = UserDefaults.standard.bool(forKey: AppConstants.StorageKeys.onboardingCompleted)
 
         loadFromLocalCache()
 
@@ -133,6 +181,15 @@ final class AppStore: ObservableObject {
         if let synced = snap.lastSyncedAt {
             self.lastSyncedText = "快取 \(Formatters.displayDateTime(synced))"
         }
+        if let rawMode = snap.appModeRaw, let parsedMode = AppConstants.AppUsageMode(rawValue: rawMode) {
+            self.appMode = parsedMode
+        }
+        if let completed = snap.onboardingCompleted {
+            self.onboardingCompleted = completed
+        }
+        if let methods = snap.paymentMethods, !methods.isEmpty {
+            self.paymentMethods = methods
+        }
     }
 
     private func persistCache() {
@@ -145,7 +202,10 @@ final class AppStore: ObservableObject {
             installments: installments,
             categories: categories,
             pendingOfflineTransactions: pendingOfflineTransactions,
-            lastSyncedAt: Formatters.toAPIDateTime(Date())
+            lastSyncedAt: Formatters.toAPIDateTime(Date()),
+            appModeRaw: appMode.rawValue,
+            onboardingCompleted: onboardingCompleted,
+            paymentMethods: paymentMethods
         )
         LocalCacheStore.shared.save(snap)
     }
@@ -203,6 +263,22 @@ final class AppStore: ObservableObject {
             }
             if let st: SettingsStatus = try? await APIClient.shared.request("/api/settings") {
                 self.settingsStatus = st
+            }
+            if let ob: OnboardingStateResponse = try? await APIClient.shared.request("/api/onboarding/state") {
+                if let parsedMode = AppConstants.AppUsageMode(rawValue: ob.app_mode) {
+                    self.appMode = parsedMode
+                }
+                self.onboardingCompleted = ob.onboarding_completed
+                self.paymentMethods = ob.payment_methods
+                if !ob.onboarding_completed {
+                    self.shouldPresentOnboarding = true
+                }
+                // 若後端剛自動建立了預設總帳帳戶，同步重新載入帳戶清單
+                if self.accounts.isEmpty {
+                    if let updatedAccounts: [Account] = try? await APIClient.shared.request("/api/accounts") {
+                        self.accounts = updatedAccounts
+                    }
+                }
             }
 
             persistCache()
@@ -516,3 +592,72 @@ final class AppStore: ObservableObject {
         }
     }
 }
+
+    // MARK: - Onboarding & Payment Method Mapping Actions
+
+    func switchAppMode(_ newMode: AppConstants.AppUsageMode) async {
+        appMode = newMode
+        do {
+            let ob: OnboardingStateResponse = try await APIClient.shared.requestWithBody(
+                "/api/onboarding/mode",
+                method: "POST",
+                body: AppModeUpdateRequest(app_mode: newMode.rawValue)
+            )
+            self.onboardingCompleted = ob.onboarding_completed
+            self.paymentMethods = ob.payment_methods
+            await refreshAll(silent: true)
+            showBanner("已切換為「\(newMode.title)」模式")
+        } catch {
+            persistCache()
+            showBanner("已於本機切換為「\(newMode.title)」模式")
+        }
+    }
+
+    func savePaymentMethods(_ methods: [PaymentMethodItem]) async -> Bool {
+        do {
+            let updated: [PaymentMethodItem] = try await APIClient.shared.requestWithBody(
+                "/api/payment-methods",
+                method: "PUT",
+                body: PaymentMethodListUpdate(payment_methods: methods)
+            )
+            self.paymentMethods = updated
+            persistCache()
+            showBanner("已儲存 \(updated.count) 組支付方式與扣款帳戶設定")
+            return true
+        } catch {
+            showBanner("儲存支付方式失敗：\(error.localizedDescription)", isError: true)
+            return false
+        }
+    }
+
+    func completeOnboarding(_ req: OnboardingCompleteRequest) async -> Bool {
+        do {
+            let ob: OnboardingStateResponse = try await APIClient.shared.requestWithBody(
+                "/api/onboarding/complete",
+                method: "POST",
+                body: req
+            )
+            if let parsedMode = AppConstants.AppUsageMode(rawValue: ob.app_mode) {
+                self.appMode = parsedMode
+            }
+            self.onboardingCompleted = true
+            self.paymentMethods = ob.payment_methods
+            self.shouldPresentOnboarding = false
+            await refreshAll(silent: true)
+            showBanner("初始設定完成！開始享受流暢記帳體驗")
+            return true
+        } catch {
+            // 若暫時離線仍允許先完成引導進入主畫面
+            if let parsedMode = AppConstants.AppUsageMode(rawValue: req.app_mode) {
+                self.appMode = parsedMode
+            }
+            if let pms = req.payment_methods {
+                self.paymentMethods = pms
+            }
+            self.onboardingCompleted = true
+            self.shouldPresentOnboarding = false
+            persistCache()
+            showBanner("已於本機完成初始設定")
+            return true
+        }
+    }

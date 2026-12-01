@@ -534,3 +534,37 @@ class InstallmentSummaryResponse(BaseModel):
     monthly_forecast: Optional[List[InstallmentMonthlyForecastItem]] = None
 
 
+# ================= 初始引導精靈與支付方式映射 (Onboarding & Payment Methods) Schema =================
+class PaymentMethodItem(BaseModel):
+    id: str
+    name: str
+    icon: str = "creditcard.fill"
+    account_id: int
+    account_name: Optional[str] = None
+    keywords: List[str] = []
+    deduct_immediately: bool = True
+    is_default: bool = False
+
+
+class PaymentMethodListUpdate(BaseModel):
+    payment_methods: List[PaymentMethodItem]
+
+
+class AppModeUpdateRequest(BaseModel):
+    app_mode: str  # "EXPENSE_ONLY" or "FULL_ASSET"
+
+
+class OnboardingCompleteRequest(BaseModel):
+    app_mode: str = "FULL_ASSET"
+    monthly_salary: Optional[float] = None
+    salary_pay_day: Optional[int] = None
+    auto_salary_income: Optional[bool] = None
+    salary_account_id: Optional[int] = None
+    payment_methods: Optional[List[PaymentMethodItem]] = None
+
+
+class OnboardingStateResponse(BaseModel):
+    onboarding_completed: bool = False
+    app_mode: str = "FULL_ASSET"
+    default_ledger_account_id: Optional[int] = None
+    payment_methods: List[PaymentMethodItem] = []

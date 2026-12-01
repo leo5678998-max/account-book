@@ -1,3 +1,4 @@
+import json
 import re
 import secrets
 import threading
@@ -16,6 +17,10 @@ from .accounting_service import (
     TX_TYPE_EXPENSE,
     TX_TYPE_REFUND,
     CATEGORY_DEFAULT,
+)
+from .onboarding_service import (
+    SETTING_PAYMENT_METHODS,
+    match_payment_method_account_id,
 )
 
 # ==============================================================================
@@ -309,9 +314,16 @@ def find_user_by_webhook_token(db: Session, token: Optional[str]) -> Optional[Us
     return db.query(User).filter(User.id == setting.user_id).first()
 
 
-def resolve_target_account(db: Session, user_id: int, card_name: Optional[str] = None) -> Account:
+def resolve_target_account(
+    db: Session,
+    user_id: int,
+    card_name: Optional[str] = None,
+    app_name: Optional[str] = None,
+    raw_text: Optional[str] = None,
+) -> Account:
     """
     匹配扣款帳戶邏輯：
+    0. 若使用者已設定「支付方式 ↔ 扣款帳戶映射表」，優先依據映射表精準匹配目標扣款帳戶。
     1. 若提供 card_name，依序以「完全吻合」、「模糊包含」、「卡號後四碼」比對使用者現有帳戶。
     2. 若未匹配或未提供，優先使用預設信用卡扣款帳戶 (Default Debit Account)。
     3. 若無預設，選取第一筆 CREDIT 信用卡帳戶或任一帳戶。
@@ -333,6 +345,25 @@ def resolve_target_account(db: Session, user_id: int, card_name: Optional[str] =
         db.commit()
         db.refresh(new_acc)
         return new_acc
+
+    # 0. 第一優先：比對使用者自訂的「支付方式 ↔ 扣款帳戶映射表」
+    saved_mappings_json = get_setting(db, SETTING_PAYMENT_METHODS, "", user_id=user_id)
+    if saved_mappings_json:
+        try:
+            mappings = json.loads(saved_mappings_json)
+            if isinstance(mappings, list) and mappings:
+                matched_id = match_payment_method_account_id(
+                    mappings=mappings,
+                    card_or_method_name=card_name,
+                    app_name=app_name,
+                    raw_text=raw_text,
+                )
+                if matched_id is not None:
+                    mapped_acc = next((a for a in user_accounts if a.id == matched_id), None)
+                    if mapped_acc:
+                        return mapped_acc
+        except Exception:
+            pass
 
     if card_name and isinstance(card_name, str):
         target_name = card_name.strip().lower()
@@ -460,9 +491,20 @@ def process_apple_pay_transaction(db: Session, user_id: int, payload: dict) -> T
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
-        # 2. 帳戶匹配
-        card_name = payload.get("card_name") or payload.get("card") or payload.get("account_name")
-        target_acc = resolve_target_account(db, user_id=user_id, card_name=card_name)
+        # 2. 帳戶匹配 (支援 card_name / payment_method 與使用者自訂支付方式映射表)
+        card_name = (
+            payload.get("payment_method")
+            or payload.get("card_name")
+            or payload.get("card")
+            or payload.get("account_name")
+        )
+        target_acc = resolve_target_account(
+            db,
+            user_id=user_id,
+            card_name=card_name,
+            app_name=payload.get("app"),
+            raw_text=payload.get("text") or payload.get("body"),
+        )
 
         # 3. 商家與備註處理 (過濾 iOS 隱形字元如 \u2069 Directional Isolate)
         merchant = re.sub(r'[\u200e\u200f\u202a-\u202e\u2066-\u2069]', '', str(payload.get("merchant") or payload.get("title") or "")).strip()

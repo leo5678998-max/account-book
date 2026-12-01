@@ -3,7 +3,7 @@ import SwiftUI
 enum AppConstants {
     static let defaultServerURL = "https://hero-account-book-leo.fly.dev"
     static let appDisplayName = "英雄記帳"
-    static let appVersion = "3.0.0 Native"
+    static let appVersion = "3.1.0 Native"
 
     enum StorageKeys {
         static let serverURL = "hero.serverURL"
@@ -12,7 +12,50 @@ enum AppConstants {
         static let currentDisplayName = "hero.currentDisplayName"
         static let themeStyle = "hero.themeStyle"
         static let courageAdvisorMode = "hero.courageAdvisorMode"
+        static let appUsageMode = "hero.appUsageMode"
+        static let onboardingCompleted = "hero.onboardingCompleted"
     }
+
+    enum AppUsageMode: String, CaseIterable, Identifiable, Codable {
+        case expenseOnly = "EXPENSE_ONLY"
+        case fullAsset = "FULL_ASSET"
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .expenseOnly: return "單純記錄支出"
+            case .fullAsset: return "詳細監控資產"
+            }
+        }
+
+        var subtitle: String {
+            switch self {
+            case .expenseOnly:
+                return "專注記錄日常消費與分類統計，不需管理帳戶存款、月薪或股票資產"
+            case .fullAsset:
+                return "完整追蹤各家銀行活存、每月薪資、固定開銷、信用卡帳單與台美股淨值"
+            }
+        }
+
+        var iconName: String {
+            switch self {
+            case .expenseOnly: return "bolt.heart.fill"
+            case .fullAsset: return "chart.pie.fill"
+            }
+        }
+    }
+
+    static let paymentMethodIconOptions: [(label: String, icon: String)] = [
+        ("信用卡", "creditcard.fill"),
+        ("行動條碼", "qrcode.viewfinder"),
+        ("Apple Pay", "creditcard.and.123"),
+        ("現金鈔票", "banknote.fill"),
+        ("感應支付", "wave.3.right.circle.fill"),
+        ("銀行扣款", "building.columns.fill"),
+        ("電子票證", "tram.fill"),
+        ("網購錢包", "bag.fill")
+    ]
 
     enum TransactionType: String, CaseIterable, Identifiable, Codable {
         case expense = "EXPENSE"

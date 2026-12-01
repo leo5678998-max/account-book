@@ -1,0 +1,415 @@
+import json
+import uuid
+from typing import List, Dict, Any, Optional
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+
+from ..models import Account
+from ..schemas import (
+    PaymentMethodItem,
+    OnboardingCompleteRequest,
+    OnboardingStateResponse,
+)
+from .accounting_service import (
+    get_setting,
+    save_setting,
+    get_default_debit_account,
+    execute_auto_salary_credits,
+)
+
+# ==============================================================================
+# 領域常數定義 (Domain Constants) - 消除魔法字串
+# ==============================================================================
+SETTING_ONBOARDING_COMPLETED = "ONBOARDING_COMPLETED"
+SETTING_APP_USAGE_MODE = "APP_USAGE_MODE"
+SETTING_PAYMENT_METHODS = "PAYMENT_METHOD_MAPPINGS"
+SETTING_MONTHLY_SALARY = "MONTHLY_SALARY"
+SETTING_SALARY_PAY_DAY = "SALARY_PAY_DAY"
+SETTING_AUTO_SALARY_ENABLED = "AUTO_SALARY_INCOME_ENABLED"
+SETTING_SALARY_ACCOUNT_ID = "SALARY_ACCOUNT_ID"
+
+APP_MODE_EXPENSE_ONLY = "EXPENSE_ONLY"
+APP_MODE_FULL_ASSET = "FULL_ASSET"
+VALID_APP_MODES = (APP_MODE_EXPENSE_ONLY, APP_MODE_FULL_ASSET)
+
+ACCOUNT_TYPE_SAVINGS = "SAVINGS"
+ACCOUNT_TYPE_CASH = "CASH"
+ACCOUNT_TYPE_CREDIT = "CREDIT"
+
+DEFAULT_VIRTUAL_LEDGER_NAME = "日常支出總帳"
+DEFAULT_ICON_NAME = "creditcard.fill"
+TRUTHY_STRINGS = ("true", "1", "yes")
+
+DEFAULT_PAYMENT_TEMPLATES: List[Dict[str, Any]] = [
+    {
+        "id": "pm_cash",
+        "name": "現金",
+        "icon": "banknote.fill",
+        "keywords": ["現金", "cash"],
+        "prefer_cash_account": True,
+        "is_default": True,
+    },
+    {
+        "id": "pm_linepay",
+        "name": "LINE Pay",
+        "icon": "qrcode.viewfinder",
+        "keywords": ["line pay", "linepay"],
+        "prefer_cash_account": False,
+        "is_default": False,
+    },
+    {
+        "id": "pm_applepay",
+        "name": "Apple Pay",
+        "icon": "creditcard.and.123",
+        "keywords": ["apple pay", "applepay"],
+        "prefer_cash_account": False,
+        "is_default": False,
+    },
+    {
+        "id": "pm_jkopay",
+        "name": "街口支付",
+        "icon": "wave.3.right.circle.fill",
+        "keywords": ["街口", "jkopay"],
+        "prefer_cash_account": False,
+        "is_default": False,
+    },
+    {
+        "id": "pm_creditcard",
+        "name": "實體刷卡",
+        "icon": "creditcard.fill",
+        "keywords": ["刷卡", "信用卡"],
+        "prefer_cash_account": False,
+        "is_default": False,
+    },
+]
+
+
+# ==============================================================================
+# 純商業邏輯運算函式 (Pure Business Logic - 與資料庫 Session 完全解耦)
+# ==============================================================================
+def normalize_app_mode(raw_mode: Optional[str]) -> str:
+    """純邏輯：驗證並正規化記帳模式字串，非法輸入拋出 ValueError"""
+    cleaned = (raw_mode or "").strip().upper()
+    if cleaned not in VALID_APP_MODES:
+        raise ValueError(f"不支援的記帳模式: '{raw_mode}'，僅支援 {VALID_APP_MODES}")
+    return cleaned
+
+
+def build_default_payment_methods(
+    account_dicts: List[Dict[str, Any]],
+    fallback_account_id: int
+) -> List[Dict[str, Any]]:
+    """
+    純邏輯：根據使用者現有帳戶清單產生預設支付方式對應表。
+    現金優先綁定 CASH 類型或名稱含「現金/錢包」之帳戶，其餘綁定預設扣款帳戶。
+    """
+    cash_acc_id = fallback_account_id
+    for acc in account_dicts:
+        acc_type = str(acc.get("account_type") or "").upper()
+        acc_name = str(acc.get("name") or "")
+        if acc_type == ACCOUNT_TYPE_CASH or "現金" in acc_name or "錢包" in acc_name:
+            cash_acc_id = int(acc["id"])
+            break
+
+    acc_name_map = {int(a["id"]): str(a.get("name") or "") for a in account_dicts}
+    items: List[Dict[str, Any]] = []
+    for tpl in DEFAULT_PAYMENT_TEMPLATES:
+        target_id = cash_acc_id if tpl.get("prefer_cash_account") else fallback_account_id
+        items.append({
+            "id": tpl["id"],
+            "name": tpl["name"],
+            "icon": tpl["icon"],
+            "account_id": target_id,
+            "account_name": acc_name_map.get(target_id),
+            "keywords": list(tpl["keywords"]),
+            "deduct_immediately": True,
+            "is_default": bool(tpl.get("is_default", False)),
+        })
+    return items
+
+
+def sanitize_payment_methods_payload(
+    raw_items: List[Dict[str, Any]],
+    valid_account_map: Dict[int, str],
+    fallback_account_id: int
+) -> List[Dict[str, Any]]:
+    """
+    純邏輯：清理並驗證前端傳入之支付方式映射清單。
+    - 去除空白名稱與重複關鍵字
+    - 若指定之 account_id 不屬於該使用者，自動回退至 fallback_account_id
+    - 確保至少有一筆預設支付方式 (is_default=True)
+    """
+    cleaned_list: List[Dict[str, Any]] = []
+    has_default = False
+
+    for idx, item in enumerate(raw_items):
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+
+        raw_id = str(item.get("id") or "").strip()
+        pm_id = raw_id if raw_id else f"pm_{uuid.uuid4().hex[:8]}"
+        icon = str(item.get("icon") or DEFAULT_ICON_NAME).strip() or DEFAULT_ICON_NAME
+
+        try:
+            acc_id = int(item.get("account_id", fallback_account_id))
+        except (TypeError, ValueError):
+            acc_id = fallback_account_id
+
+        if acc_id not in valid_account_map:
+            acc_id = fallback_account_id
+
+        raw_keywords = item.get("keywords") or []
+        keywords: List[str] = []
+        seen_kw = set()
+        for kw in raw_keywords:
+            kw_clean = str(kw).strip()
+            if kw_clean and kw_clean.lower() not in seen_kw:
+                seen_kw.add(kw_clean.lower())
+                keywords.append(kw_clean)
+
+        is_def = bool(item.get("is_default", False))
+        if is_def:
+            if has_default:
+                is_def = False
+            else:
+                has_default = True
+
+        cleaned_list.append({
+            "id": pm_id,
+            "name": name,
+            "icon": icon,
+            "account_id": acc_id,
+            "account_name": valid_account_map.get(acc_id),
+            "keywords": keywords,
+            "deduct_immediately": bool(item.get("deduct_immediately", True)),
+            "is_default": is_def,
+        })
+
+    if cleaned_list and not has_default:
+        cleaned_list[0]["is_default"] = True
+
+    return cleaned_list
+
+
+def match_payment_method_account_id(
+    mappings: List[Dict[str, Any]],
+    card_or_method_name: Optional[str] = None,
+    app_name: Optional[str] = None,
+    raw_text: Optional[str] = None
+) -> Optional[int]:
+    """
+    純邏輯：根據使用者自訂的「支付方式 ↔ 扣款帳戶映射表」匹配對應扣款帳戶 ID。
+    優先順序：
+    1. 支付方式名稱與傳入之 card_or_method_name 或 app_name 完全相符（不分大小寫）
+    2. 傳入字串包含支付方式名稱或其綁定關鍵字（以匹配字串長度較長者優先，例如 'Apple Pay 國泰' 優先於 'Apple Pay'）
+    """
+    if not mappings:
+        return None
+
+    candidates_exact = [
+        (card_or_method_name or "").strip().lower(),
+        (app_name or "").strip().lower(),
+    ]
+    candidates_exact = [c for c in candidates_exact if c]
+
+    # 1. 完全相等匹配
+    for c in candidates_exact:
+        for m in mappings:
+            m_name = str(m.get("name") or "").strip().lower()
+            if m_name and m_name == c:
+                return int(m["account_id"])
+            for kw in m.get("keywords") or []:
+                if str(kw).strip().lower() == c:
+                    return int(m["account_id"])
+
+    # 2. 關鍵字包含匹配（依命中關鍵字長度降序排列，避免短詞誤搶長詞）
+    combined_haystack = " ".join(
+        s.strip().lower()
+        for s in (card_or_method_name, app_name, raw_text)
+        if s and str(s).strip()
+    )
+    if not combined_haystack:
+        return None
+
+    best_account_id: Optional[int] = None
+    best_match_len = 0
+
+    for m in mappings:
+        tokens = [str(m.get("name") or "").strip().lower()]
+        tokens.extend(str(k).strip().lower() for k in (m.get("keywords") or []))
+        for tok in tokens:
+            if not tok:
+                continue
+            if tok in combined_haystack and len(tok) > best_match_len:
+                best_match_len = len(tok)
+                best_account_id = int(m["account_id"])
+
+    return best_account_id
+
+
+# ==============================================================================
+# 資料存取與領域協調服務 (Data Access & Orchestration Layer)
+# ==============================================================================
+def ensure_default_ledger_account(db: Session, user_id: int) -> Account:
+    """
+    確保使用者至少擁有一個可用扣款帳戶。
+    當使用者選擇「單純記錄支出 (EXPENSE_ONLY)」且尚未建立任何銀行帳戶時，
+    自動建立一個隱藏式預設總帳帳戶，滿足 Transaction.account_id 外鍵約束。
+    """
+    default_acc = get_default_debit_account(db, user_id=user_id)
+    if default_acc:
+        return default_acc
+
+    first_acc = db.query(Account).filter(Account.user_id == user_id).first()
+    if first_acc:
+        return first_acc
+
+    virtual_acc = Account(
+        user_id=user_id,
+        name=DEFAULT_VIRTUAL_LEDGER_NAME,
+        account_type=ACCOUNT_TYPE_SAVINGS,
+        balance=0.0,
+        currency="TWD",
+        is_dbs_default_debit=True,
+    )
+    db.add(virtual_acc)
+    db.commit()
+    db.refresh(virtual_acc)
+    return virtual_acc
+
+
+def get_payment_methods_raw(db: Session, user_id: int) -> List[Dict[str, Any]]:
+    """讀取並補齊帳戶名稱之支付方式映射清單"""
+    fallback_acc = ensure_default_ledger_account(db, user_id=user_id)
+    user_accounts = db.query(Account).filter(Account.user_id == user_id).all()
+    valid_map = {acc.id: acc.name for acc in user_accounts}
+    acc_dicts = [
+        {"id": acc.id, "name": acc.name, "account_type": acc.account_type}
+        for acc in user_accounts
+    ]
+
+    saved_json = get_setting(db, SETTING_PAYMENT_METHODS, "", user_id=user_id)
+    if saved_json:
+        try:
+            parsed = json.loads(saved_json)
+            if isinstance(parsed, list) and len(parsed) > 0:
+                return sanitize_payment_methods_payload(parsed, valid_map, fallback_acc.id)
+        except Exception:
+            pass
+
+    return build_default_payment_methods(acc_dicts, fallback_acc.id)
+
+
+def save_payment_methods(
+    db: Session,
+    user_id: int,
+    items: List[PaymentMethodItem]
+) -> List[PaymentMethodItem]:
+    """驗證並持久化儲存使用者的支付方式對應表"""
+    fallback_acc = ensure_default_ledger_account(db, user_id=user_id)
+    user_accounts = db.query(Account).filter(Account.user_id == user_id).all()
+    valid_map = {acc.id: acc.name for acc in user_accounts}
+
+    raw_dicts = [
+        item.model_dump() if hasattr(item, "model_dump") else item.dict()
+        for item in items
+    ]
+    sanitized = sanitize_payment_methods_payload(raw_dicts, valid_map, fallback_acc.id)
+    save_setting(
+        db,
+        SETTING_PAYMENT_METHODS,
+        json.dumps(sanitized, ensure_ascii=False),
+        user_id=user_id,
+    )
+    db.commit()
+    return [PaymentMethodItem(**d) for d in sanitized]
+
+
+def get_onboarding_state(db: Session, user_id: int) -> OnboardingStateResponse:
+    """取得使用者目前的引導完成狀態、記帳模式與支付方式對應表"""
+    completed_raw = get_setting(db, SETTING_ONBOARDING_COMPLETED, "false", user_id=user_id)
+    is_completed = completed_raw.strip().lower() in TRUTHY_STRINGS
+
+    mode_raw = get_setting(db, SETTING_APP_USAGE_MODE, APP_MODE_FULL_ASSET, user_id=user_id)
+    try:
+        app_mode = normalize_app_mode(mode_raw)
+    except ValueError:
+        app_mode = APP_MODE_FULL_ASSET
+
+    default_acc = ensure_default_ledger_account(db, user_id=user_id)
+    methods_raw = get_payment_methods_raw(db, user_id=user_id)
+
+    return OnboardingStateResponse(
+        onboarding_completed=is_completed,
+        app_mode=app_mode,
+        default_ledger_account_id=default_acc.id,
+        payment_methods=[PaymentMethodItem(**m) for m in methods_raw],
+    )
+
+
+def update_app_mode(db: Session, user_id: int, raw_mode: str) -> OnboardingStateResponse:
+    """切換記帳模式（單純記錄支出 vs 詳細監控資產）"""
+    try:
+        mode = normalize_app_mode(raw_mode)
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+    ensure_default_ledger_account(db, user_id=user_id)
+    save_setting(db, SETTING_APP_USAGE_MODE, mode, user_id=user_id)
+    save_setting(db, SETTING_ONBOARDING_COMPLETED, "true", user_id=user_id)
+    db.commit()
+    return get_onboarding_state(db, user_id=user_id)
+
+
+def complete_onboarding_setup(
+    db: Session,
+    user_id: int,
+    req: OnboardingCompleteRequest
+) -> OnboardingStateResponse:
+    """一次性完成初始設定精靈（記帳模式、薪資設定與支付方式對應表）"""
+    try:
+        mode = normalize_app_mode(req.app_mode)
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+    default_acc = ensure_default_ledger_account(db, user_id=user_id)
+    save_setting(db, SETTING_APP_USAGE_MODE, mode, user_id=user_id)
+    save_setting(db, SETTING_ONBOARDING_COMPLETED, "true", user_id=user_id)
+
+    if req.monthly_salary is not None and req.monthly_salary >= 0:
+        save_setting(db, SETTING_MONTHLY_SALARY, str(req.monthly_salary), user_id=user_id)
+    if req.salary_pay_day is not None:
+        clamped_day = max(1, min(31, int(req.salary_pay_day)))
+        save_setting(db, SETTING_SALARY_PAY_DAY, str(clamped_day), user_id=user_id)
+    if req.salary_account_id is not None:
+        save_setting(db, SETTING_SALARY_ACCOUNT_ID, str(req.salary_account_id), user_id=user_id)
+    if req.auto_salary_income is not None:
+        save_setting(
+            db,
+            SETTING_AUTO_SALARY_ENABLED,
+            "true" if req.auto_salary_income else "false",
+            user_id=user_id,
+        )
+
+    if req.payment_methods is not None:
+        user_accounts = db.query(Account).filter(Account.user_id == user_id).all()
+        valid_map = {acc.id: acc.name for acc in user_accounts}
+        raw_dicts = [
+            pm.model_dump() if hasattr(pm, "model_dump") else pm.dict()
+            for pm in req.payment_methods
+        ]
+        sanitized = sanitize_payment_methods_payload(raw_dicts, valid_map, default_acc.id)
+        save_setting(
+            db,
+            SETTING_PAYMENT_METHODS,
+            json.dumps(sanitized, ensure_ascii=False),
+            user_id=user_id,
+        )
+
+    db.commit()
+
+    if req.auto_salary_income:
+        execute_auto_salary_credits(db, user_id=user_id)
+
+    return get_onboarding_state(db, user_id=user_id)

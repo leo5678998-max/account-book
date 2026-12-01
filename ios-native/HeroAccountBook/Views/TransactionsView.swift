@@ -54,28 +54,30 @@ struct TransactionsView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("模式", selection: $subTab) {
-                    ForEach(SubTab.allCases, id: \.self) { item in
-                        Text(item.rawValue).tag(item)
+                if !store.isExpenseOnlyMode {
+                    Picker("模式", selection: $subTab) {
+                        ForEach(SubTab.allCases, id: \.self) { item in
+                            Text(item.rawValue).tag(item)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
 
-                if subTab == .ledger {
+                if store.isExpenseOnlyMode || subTab == .ledger {
                     ledgerContent
                 } else {
                     recurringAndInstallmentsContent
                 }
             }
             .background(store.palette.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle("收支記帳流水帳")
+            .navigationTitle(store.isExpenseOnlyMode ? "支出明細紀錄" : "收支記帳流水帳")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 12) {
-                        if subTab == .recurring {
+                        if !store.isExpenseOnlyMode && subTab == .recurring {
                             Button {
                                 showAddRecurringSheet = true
                             } label: {
@@ -103,8 +105,10 @@ struct TransactionsView: View {
                     HStack(spacing: 8) {
                         filterChip(title: "全部", value: "ALL")
                         filterChip(title: "支出", value: "EXPENSE")
-                        filterChip(title: "收入", value: "INCOME")
-                        filterChip(title: "轉帳", value: "TRANSFER")
+                        if !store.isExpenseOnlyMode {
+                            filterChip(title: "收入", value: "INCOME")
+                            filterChip(title: "轉帳", value: "TRANSFER")
+                        }
                         filterChip(title: "退款", value: "REFUND")
 
                         Divider().frame(height: 18)

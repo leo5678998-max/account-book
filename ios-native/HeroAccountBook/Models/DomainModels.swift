@@ -268,3 +268,40 @@ struct GenericActionResponse: Codable {
     let status: String?
     let message: String?
 }
+
+// MARK: - Onboarding & Payment Method Mapping Models
+
+struct PaymentMethodItem: Codable, Identifiable, Equatable, Hashable {
+    var id: String
+    var name: String
+    var icon: String
+    var account_id: Int
+    var account_name: String?
+    var keywords: [String]
+    var deduct_immediately: Bool
+    var is_default: Bool
+}
+
+struct PaymentMethodListUpdate: Codable {
+    let payment_methods: [PaymentMethodItem]
+}
+
+struct AppModeUpdateRequest: Codable {
+    let app_mode: String
+}
+
+struct OnboardingCompleteRequest: Codable {
+    let app_mode: String
+    let monthly_salary: Double?
+    let salary_pay_day: Int?
+    let auto_salary_income: Bool?
+    let salary_account_id: Int?
+    let payment_methods: [PaymentMethodItem]?
+}
+
+struct OnboardingStateResponse: Codable, Equatable {
+    let onboarding_completed: Bool
+    let app_mode: String
+    let default_ledger_account_id: Int?
+    let payment_methods: [PaymentMethodItem]
+}
