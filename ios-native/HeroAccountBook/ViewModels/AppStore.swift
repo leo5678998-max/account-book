@@ -588,10 +588,9 @@ final class AppStore: ObservableObject {
             return true
         } catch {
             showBanner("儲存設定失敗：\(error.localizedDescription)", isError: true)
-            return false
         }
+        return false
     }
-}
 
     // MARK: - Onboarding & Payment Method Mapping Actions
 
@@ -661,3 +660,4 @@ final class AppStore: ObservableObject {
             return true
         }
     }
+}
