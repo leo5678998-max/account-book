@@ -211,7 +211,7 @@ struct DashboardView: View {
             HStack(spacing: 12) {
                 metricPill(title: "活存與現金", value: Formatters.compactTWD(store.liquidCashBalance), color: store.palette.secondaryAccent)
                 metricPill(title: "台美股市值", value: Formatters.compactTWD(store.stockPortfolio.total_market_value_twd), color: .cyan)
-                metricPill(title: "待繳卡費", value: Formatters.compactTWD(store.unpaidBillsTotal), color: Color(red: 0.98, green: 0.45, blue: 0.52))
+                metricPill(title: "待核對帳單", value: "\(store.pendingBillsCount) 張", color: store.pendingBillsCount > 0 ? Color.orange : .green)
             }
         }
         .padding(18)
@@ -262,20 +262,18 @@ struct DashboardView: View {
             )
             quickActionButton(
                 title: "AI 掃單據",
-                subtitle: "發票/收據辨識",
+                subtitle: "發票/帳單辨識",
                 icon: "doc.viewfinder.fill",
                 tint: .purple,
                 action: onOpenAIScanner
             )
-            if !store.isExpenseOnlyMode {
-                quickActionButton(
-                    title: "同步帳單",
-                    subtitle: "IMAP 電子帳單",
-                    icon: "envelope.badge.fill",
-                    tint: .teal
-                ) {
-                    Task { await store.syncGmailBills() }
-                }
+            quickActionButton(
+                title: "抓電子帳單",
+                subtitle: "IMAP 信箱核對",
+                icon: "envelope.badge.fill",
+                tint: .teal
+            ) {
+                Task { await store.syncGmailBills() }
             }
         }
     }

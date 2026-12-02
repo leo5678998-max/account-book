@@ -3,7 +3,7 @@ import SwiftUI
 enum AppConstants {
     static let defaultServerURL = "https://hero-account-book-leo.fly.dev"
     static let appDisplayName = "英雄記帳"
-    static let appVersion = "3.1.0 Native"
+    static let appVersion = "3.2.0 Native"
 
     enum StorageKeys {
         static let serverURL = "hero.serverURL"
@@ -123,6 +123,13 @@ enum AppConstants {
     enum BillStatus {
         static let pending = "PENDING"
         static let paid = "PAID"
+        static let verified = "VERIFIED"
+    }
+
+    enum StatementMatchStatus {
+        static let exactMatch = "EXACT_MATCH"
+        static let amountDiff = "AMOUNT_DIFF"
+        static let missingInLedger = "MISSING_IN_LEDGER"
     }
 
     enum RecurringFrequency {

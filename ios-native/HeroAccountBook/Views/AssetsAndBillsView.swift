@@ -7,7 +7,7 @@ struct AssetsAndBillsView: View {
 
     enum SectionTab: String, CaseIterable {
         case accounts = "資金帳戶"
-        case bills = "信用卡帳單"
+        case bills = "帳單比對"
         case stocks = "股票投資"
     }
 
@@ -15,42 +15,49 @@ struct AssetsAndBillsView: View {
     @State private var showAddAccountSheet = false
     @State private var editingAccount: Account?
     @State private var showAddStockSheet = false
+    @State private var reconcilingBill: Bill?
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("區塊", selection: $selectedSection) {
-                    ForEach(SectionTab.allCases, id: \.self) { sec in
-                        Text(sec.rawValue).tag(sec)
+                if !store.isExpenseOnlyMode {
+                    Picker("區塊", selection: $selectedSection) {
+                        ForEach(SectionTab.allCases, id: \.self) { sec in
+                            Text(sec.rawValue).tag(sec)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
 
-                switch selectedSection {
-                case .accounts:
-                    accountsList
-                case .bills:
+                if store.isExpenseOnlyMode {
                     billsList
-                case .stocks:
-                    stocksList
+                } else {
+                    switch selectedSection {
+                    case .accounts:
+                        accountsList
+                    case .bills:
+                        billsList
+                    case .stocks:
+                        stocksList
+                    }
                 }
             }
             .background(store.palette.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle("資產與帳單管理")
+            .navigationTitle(store.isExpenseOnlyMode ? "信用卡帳單比對" : "資產與帳單管理")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 12) {
-                        if selectedSection == .accounts {
+                        if !store.isExpenseOnlyMode && selectedSection == .accounts {
                             Button {
                                 editingAccount = nil
                                 showAddAccountSheet = true
                             } label: {
                                 Image(systemName: "plus.circle.fill")
                             }
-                        } else if selectedSection == .stocks {
+                        } else if !store.isExpenseOnlyMode && selectedSection == .stocks {
                             Button {
                                 showAddStockSheet = true
                             } label: {
@@ -69,6 +76,10 @@ struct AssetsAndBillsView: View {
             }
             .sheet(isPresented: $showAddStockSheet) {
                 StockFormSheet()
+                    .environmentObject(store)
+            }
+            .sheet(item: $reconcilingBill) { bill in
+                BillReconciliationSheet(bill: bill)
                     .environmentObject(store)
             }
         }
@@ -159,82 +170,95 @@ struct AssetsAndBillsView: View {
     private var billsList: some View {
         List {
             Section {
-                HStack(spacing: 10) {
-                    Button {
-                        Task { await store.syncGmailBills() }
-                    } label: {
-                        Label("從信箱同步帳單", systemImage: "envelope.arrow.triangle.branch.fill")
-                            .font(.caption.weight(.bold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("帳單僅供消費明細核對（不會重複扣款）", systemImage: "checkmark.shield.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(store.palette.secondaryAccent)
+                    HStack(spacing: 10) {
+                        Button {
+                            Task { await store.syncGmailBills() }
+                        } label: {
+                            Label("從信箱抓帳單", systemImage: "envelope.arrow.triangle.branch.fill")
+                                .font(.caption.weight(.bold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
 
-                    Button(action: onOpenAIScanner) {
-                        Label("上傳 PDF 帳單", systemImage: "doc.viewfinder.fill")
-                            .font(.caption.weight(.bold))
-                            .frame(maxWidth: .infinity)
+                        Button(action: onOpenAIScanner) {
+                            Label("上傳 PDF 帳單", systemImage: "doc.viewfinder.fill")
+                                .font(.caption.weight(.bold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.bordered)
                 }
+                .padding(.vertical, 2)
                 .listRowBackground(store.palette.cardBackground)
             }
 
             Section("信用卡電子帳單 (\(store.bills.count))") {
                 if store.bills.isEmpty {
-                    Text("目前尚無信用卡帳單紀錄")
+                    Text("目前尚無信用卡帳單紀錄，可點上方「上傳 PDF 帳單」或「從信箱抓帳單」匯入比對")
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .listRowBackground(store.palette.cardBackground)
                 } else {
                     ForEach(store.bills) { bill in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text(bill.bank_name)
-                                    .font(.subheadline.weight(.bold))
-                                if let m = bill.statement_month {
-                                    Text(m)
-                                        .font(.caption2)
-                                        .foregroundColor(.secondary)
-                                }
-                                Spacer()
-                                Text(bill.isPaid ? "已繳清" : "待繳款")
-                                    .font(.caption2.weight(.bold))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(bill.isPaid ? Color.green.opacity(0.2) : Color.orange.opacity(0.22))
-                                    .foregroundColor(bill.isPaid ? .green : .orange)
-                                    .clipShape(Capsule())
-                            }
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("應繳總額：\(Formatters.twd(bill.total_amount))")
-                                        .font(.subheadline.weight(.semibold))
-                                    Text("繳款截止日：\(bill.due_date)")
-                                        .font(.caption2)
-                                        .foregroundColor(.secondary)
-                                }
-                                Spacer()
-                                if !bill.isPaid {
-                                    Menu {
-                                        ForEach(store.accounts.filter { $0.typeEnum != .credit }) { acc in
-                                            Button("從【\(acc.name)】扣款") {
-                                                Task { await store.payBill(bill, accountId: acc.id) }
-                                            }
-                                        }
-                                    } label: {
-                                        Text("立即繳款")
-                                            .font(.caption.weight(.bold))
-                                            .padding(.horizontal, 12)
-                                            .padding(.vertical, 6)
-                                            .background(store.palette.accent)
-                                            .foregroundColor(.white)
-                                            .clipShape(Capsule())
+                        Button {
+                            reconcilingBill = bill
+                        } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text(bill.bank_name)
+                                        .font(.subheadline.weight(.bold))
+                                        .foregroundColor(.white)
+                                    if let m = bill.statement_month {
+                                        Text(m)
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
                                     }
+                                    Spacer()
+                                    Text(bill.statusBadgeText)
+                                        .font(.caption2.weight(.bold))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(bill.isPaid ? Color.green.opacity(0.2) : Color.orange.opacity(0.22))
+                                        .foregroundColor(bill.isPaid ? .green : .orange)
+                                        .clipShape(Capsule())
                                 }
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("帳單總額：\(Formatters.twd(bill.total_amount))")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundColor(.white)
+                                        Text("截止日：\(bill.due_date)")
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Spacer()
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "magnifyingglass")
+                                        Text(bill.isPaid ? "查看核對紀錄" : "逐筆比對明細")
+                                    }
+                                    .font(.caption.weight(.bold))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(bill.isPaid ? Color.white.opacity(0.1) : store.palette.accent)
+                                    .foregroundColor(.white)
+                                    .clipShape(Capsule())
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(store.palette.cardBackground)
+                        .swipeActions {
+                            Button(role: .destructive) {
+                                Task { await store.deleteBill(bill) }
+                            } label: {
+                                Label("刪除", systemImage: "trash")
                             }
                         }
-                        .padding(.vertical, 4)
-                        .listRowBackground(store.palette.cardBackground)
                     }
                 }
             }

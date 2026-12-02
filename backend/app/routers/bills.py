@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, date
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
@@ -10,6 +11,7 @@ from ..schemas import (
     BillUpdate,
     BillResponse,
     DocumentParseResponse,
+    StatementLineItem,
     SalaryApplyRequest,
     BatchSaveRequest,
     BatchSaveResponse,
@@ -18,6 +20,7 @@ from ..schemas import (
     ReconciliationCheckRequest,
     ReconciliationClearRequest,
     ReconciliationQuickAddRequest,
+    ReconciliationVerifyOnlyRequest,
 )
 from ..services.accounting_service import (
     get_setting,
@@ -30,6 +33,8 @@ from ..services.reconciliation_service import (
     batch_update_reconciliation_checks,
     quick_add_reconciliation_transaction,
     execute_bill_reconciliation_settlement,
+    verify_bill_without_payment,
+    reopen_bill_reconciliation,
 )
 from ..services.auth_service import get_current_user
 from ..services.integrations.ai_parser import parse_document_with_gemini
@@ -204,6 +209,37 @@ def settle_and_clear_bill(
     )
 
 
+@router.post("/api/bills/{bill_id}/reconciliation/verify-only")
+def verify_bill_only(
+    bill_id: int,
+    req: ReconciliationVerifyOnlyRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """純核對結案：確認帳單消費明細無誤並標記 VERIFIED，不執行重複扣款"""
+    return verify_bill_without_payment(
+        db=db,
+        bill_id=bill_id,
+        user_id=current_user.id,
+        reconciled_transaction_ids=req.reconciled_transaction_ids,
+        note=req.note
+    )
+
+
+@router.post("/api/bills/{bill_id}/reconciliation/reopen")
+def reopen_bill_check(
+    bill_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """重新開啟已核對之帳單供再次比對"""
+    return reopen_bill_reconciliation(
+        db=db,
+        bill_id=bill_id,
+        user_id=current_user.id
+    )
+
+
 @router.post("/api/ai/parse-document", response_model=DocumentParseResponse)
 async def parse_document(
     file: UploadFile = File(...),
@@ -248,6 +284,9 @@ async def parse_document(
             detail=res.get("error", "AI 辨識單據未成功，請確認檔案內容或 PDF 解密密碼是否正確。")
         )
 
+    raw_stmt_items = res.get("statement_items") or []
+    stmt_models = [StatementLineItem(**it) for it in raw_stmt_items if isinstance(it, dict)]
+
     return DocumentParseResponse(
         success=True,
         document_type=res.get("document_type", "CREDIT_CARD_BILL"),
@@ -257,12 +296,15 @@ async def parse_document(
         minimum_amount=float(res.get("minimum_amount", 0.0)),
         due_date=res.get("due_date"),
         statement_date=res.get("statement_date"),
+        category=res.get("category"),
+        description=res.get("description"),
         notes=res.get("notes"),
         confidence_summary=res.get("confidence_summary"),
         raw_snippet=res.get("raw_snippet"),
         currency=res.get("currency", "TWD"),
         original_amount=res.get("original_amount"),
-        exchange_rate=res.get("exchange_rate", 1.0)
+        exchange_rate=res.get("exchange_rate", 1.0),
+        statement_items=stmt_models,
     )
 
     # [相容保留 / 潛在 Dead Code] 舊版星展銀行本地 PDF 正規表達式解析備用邏輯已停用，系統已全面改用純 Gemini AI 多模態辨識。
@@ -334,6 +376,14 @@ def batch_save_documents(
 
             if doc_type == "CREDIT_CARD_BILL":
                 due_d = parsed_date.date()
+                stmt_json = None
+                if item.statement_items:
+                    stmt_dicts = [
+                        s.model_dump() if hasattr(s, "model_dump") else s.dict()
+                        for s in item.statement_items
+                    ]
+                    stmt_json = json.dumps(stmt_dicts, ensure_ascii=False)
+
                 bill = Bill(
                     user_id=current_user.id,
                     bank_name=item.bank_or_company or "信用卡",
@@ -343,7 +393,8 @@ def batch_save_documents(
                     total_amount=float(item.total_amount),
                     minimum_amount=float(item.minimum_amount or 0.0),
                     status="PENDING",
-                    debit_account_id=target_acc_id
+                    debit_account_id=target_acc_id,
+                    statement_items_json=stmt_json,
                 )
                 db.add(bill)
                 db.commit()

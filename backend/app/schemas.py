@@ -159,6 +159,30 @@ class ReconciliationItem(BaseModel):
     reconciled_at: Optional[datetime] = None
     bill_id: Optional[int] = None
 
+class StatementLineItem(BaseModel):
+    item_id: str = ""
+    date: Optional[str] = None
+    description: str
+    amount: float
+    tx_type: str = "EXPENSE" # EXPENSE or REFUND
+    category: str = "其他"
+
+
+class StatementMatchResultItem(BaseModel):
+    item_id: str
+    date: Optional[str] = None
+    description: str
+    statement_amount: float
+    tx_type: str = "EXPENSE"
+    category: str = "其他"
+    match_status: str # EXACT_MATCH, AMOUNT_DIFF, MISSING_IN_LEDGER
+    matched_transaction_id: Optional[int] = None
+    matched_description: Optional[str] = None
+    matched_date: Optional[str] = None
+    matched_amount: Optional[float] = None
+    amount_diff: float = 0.0
+
+
 class ReconciliationOverview(BaseModel):
     bill_id: int
     bank_name: str
@@ -180,7 +204,21 @@ class ReconciliationOverview(BaseModel):
     difference: float
     is_balanced: bool
 
+    has_statement_items: bool = False
+    statement_items_count: int = 0
+    exact_match_count: int = 0
+    amount_diff_count: int = 0
+    missing_in_ledger_count: int = 0
+    unbilled_ledger_count: int = 0
+    statement_matches: List[StatementMatchResultItem] = []
+    unbilled_transaction_ids: List[int] = []
+
     transactions: List[ReconciliationItem]
+
+
+class ReconciliationVerifyOnlyRequest(BaseModel):
+    reconciled_transaction_ids: List[int] = []
+    note: Optional[str] = None
 
 class ReconciliationCheckRequest(BaseModel):
     transaction_ids: List[int]
@@ -200,6 +238,7 @@ class ReconciliationQuickAddRequest(BaseModel):
     description: str
     tx_type: str = "EXPENSE"
     credit_account_id: Optional[int] = None
+    affects_balance: bool = True
 
 class DocumentParseResponse(BaseModel):
     success: bool
@@ -219,6 +258,7 @@ class DocumentParseResponse(BaseModel):
     currency: Optional[str] = "TWD"
     original_amount: Optional[float] = None
     exchange_rate: Optional[float] = 1.0
+    statement_items: List[StatementLineItem] = []
 
 class BatchApplyItem(BaseModel):
     document_type: str = "EXPENSE_RECEIPT" # EXPENSE_RECEIPT, CREDIT_CARD_BILL, SALARY_SLIP
@@ -234,6 +274,7 @@ class BatchApplyItem(BaseModel):
     account_id: Optional[int] = None
     minimum_amount: Optional[float] = 0.0
     notes: Optional[str] = None
+    statement_items: Optional[List[StatementLineItem]] = None
 
 class BatchSaveRequest(BaseModel):
     items: List[BatchApplyItem]

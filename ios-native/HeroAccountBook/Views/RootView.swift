@@ -61,20 +61,21 @@ struct RootView: View {
                 }
                 .tag(MainTab.transactions)
 
-                if !store.isExpenseOnlyMode {
-                    AssetsAndBillsView(
-                        onOpenAIScanner: {
-                            showAIScannerSheet = true
-                        },
-                        onOpenSettings: {
-                            showSettingsSheet = true
-                        }
-                    )
-                    .tabItem {
-                        Label("資產帳單", systemImage: "wallet.pass.fill")
+                AssetsAndBillsView(
+                    onOpenAIScanner: {
+                        showAIScannerSheet = true
+                    },
+                    onOpenSettings: {
+                        showSettingsSheet = true
                     }
-                    .tag(MainTab.assets)
+                )
+                .tabItem {
+                    Label(
+                        store.isExpenseOnlyMode ? "帳單比對" : "資產帳單",
+                        systemImage: store.isExpenseOnlyMode ? "doc.text.magnifyingglass" : "wallet.pass.fill"
+                    )
                 }
+                .tag(MainTab.assets)
 
                 TrendsAndAdvisorView(
                     onOpenSettings: {

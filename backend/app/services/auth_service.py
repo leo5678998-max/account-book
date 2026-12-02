@@ -197,6 +197,8 @@ def run_schema_migrations(engine) -> None:
                         conn.execute(text("ALTER TABLE bills ADD COLUMN credit_account_id INTEGER NULL"))
                     if "statement_start_date" not in col_names:
                         conn.execute(text("ALTER TABLE bills ADD COLUMN statement_start_date DATE NULL"))
+                    if "statement_items_json" not in col_names:
+                        conn.execute(text("ALTER TABLE bills ADD COLUMN statement_items_json TEXT NULL"))
             except Exception as e:
                 print(f"[Migration] 檢查資料表 {table} 時發生警告: {e}")
 

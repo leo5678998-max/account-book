@@ -135,7 +135,23 @@ struct Bill: Codable, Identifiable, Equatable {
     var created_at: String?
 
     var isPaid: Bool {
-        status.uppercased() == AppConstants.BillStatus.paid
+        let up = status.uppercased()
+        return up == AppConstants.BillStatus.paid || up == AppConstants.BillStatus.verified
+    }
+
+    var isVerifiedOnly: Bool {
+        status.uppercased() == AppConstants.BillStatus.verified
+    }
+
+    var statusBadgeText: String {
+        switch status.uppercased() {
+        case AppConstants.BillStatus.verified:
+            return "已核對無誤"
+        case AppConstants.BillStatus.paid:
+            return "已核對結案"
+        default:
+            return "待比對核對"
+        }
     }
 }
 

@@ -1,3 +1,4 @@
+import json
 import sys
 if sys.platform.startswith('win'):
     try:
@@ -109,6 +110,7 @@ def sync_bills_from_gmail(db: Session = None, user_id: int = 1):
                     due_date_obj = normalize_date(ai_res.get("due_date")) if ai_res.get("due_date") else None
                     stmt_date_obj = normalize_date(ai_res.get("statement_date")) if ai_res.get("statement_date") else None
 
+                    stmt_items = ai_res.get("statement_items") or []
                     parse_result = {
                         "bank_name": ai_res.get("bank_or_company") or "信用卡帳單",
                         "statement_month": ai_res.get("statement_month"),
@@ -116,6 +118,7 @@ def sync_bills_from_gmail(db: Session = None, user_id: int = 1):
                         "due_date": due_date_obj,
                         "total_amount": float(ai_res.get("total_amount", 0.0)),
                         "minimum_amount": float(ai_res.get("minimum_amount", 0.0)),
+                        "statement_items_json": json.dumps(stmt_items, ensure_ascii=False) if stmt_items else None,
                     }
 
             # 全面改為純 AI 智能辨識。若未設定 Gemini Key 或辨識未成功，則記錄並略過，不再使用本地正規表達式
@@ -146,7 +149,8 @@ def sync_bills_from_gmail(db: Session = None, user_id: int = 1):
                 status=initial_status,
                 email_message_id=scoped_msg_id,
                 pdf_filename=filename,
-                debit_account_id=debit_acc_id
+                debit_account_id=debit_acc_id,
+                statement_items_json=parse_result.get("statement_items_json"),
             )
             db.add(new_bill)
             db.commit()

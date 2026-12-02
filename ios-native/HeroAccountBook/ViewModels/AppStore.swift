@@ -75,8 +75,12 @@ final class AppStore: ObservableObject {
             .reduce(0.0) { $0 + $1.total_amount }
     }
 
+    var pendingBillsCount: Int {
+        bills.filter { !$0.isPaid }.count
+    }
+
     var netWorth: Double {
-        liquidCashBalance + stockPortfolio.total_market_value_twd - unpaidBillsTotal - installmentsRemainingTotal
+        liquidCashBalance + stockPortfolio.total_market_value_twd - installmentsRemainingTotal
     }
 
     var installmentsRemainingTotal: Double {
@@ -658,6 +662,85 @@ final class AppStore: ObservableObject {
             persistCache()
             showBanner("已於本機完成初始設定")
             return true
+        }
+    }
+
+    // MARK: - Credit Card Statement Verification (Reconciliation Only)
+
+    func fetchBillReconciliation(billId: Int, includeAllAccounts: Bool = false) async throws -> ReconciliationOverview {
+        let query = includeAllAccounts ? "?include_all=true" : ""
+        return try await APIClient.shared.request("/api/bills/\(billId)/reconciliation\(query)")
+    }
+
+    func updateReconciliationChecks(billId: Int, txIds: [Int], isReconciled: Bool) async -> Bool {
+        guard !txIds.isEmpty else { return true }
+        do {
+            let _: GenericActionResponse = try await APIClient.shared.requestWithBody(
+                "/api/bills/\(billId)/reconciliation/check",
+                method: "POST",
+                body: ReconciliationCheckRequest(transaction_ids: txIds, is_reconciled: isReconciled)
+            )
+            return true
+        } catch {
+            showBanner("更新勾選狀態失敗：\(error.localizedDescription)", isError: true)
+            return false
+        }
+    }
+
+    func quickAddMissedBillTransaction(billId: Int, req: ReconciliationQuickAddRequest) async -> Bool {
+        do {
+            let res: GenericActionResponse = try await APIClient.shared.requestWithBody(
+                "/api/bills/\(billId)/reconciliation/quick-add",
+                method: "POST",
+                body: req
+            )
+            await refreshAll(silent: true)
+            showBanner(res.message ?? "已補登漏記消費並納入本期對帳")
+            return true
+        } catch {
+            showBanner("補登失敗：\(error.localizedDescription)", isError: true)
+            return false
+        }
+    }
+
+    func verifyBillOnly(billId: Int, reconciledTxIds: [Int]) async -> Bool {
+        do {
+            let res: GenericActionResponse = try await APIClient.shared.requestWithBody(
+                "/api/bills/\(billId)/reconciliation/verify-only",
+                method: "POST",
+                body: ReconciliationVerifyOnlyRequest(reconciled_transaction_ids: reconciledTxIds, note: nil)
+            )
+            await refreshAll(silent: true)
+            showBanner(res.message ?? "已完成帳單消費核對（未重複扣款）")
+            return true
+        } catch {
+            showBanner("核對結案失敗：\(error.localizedDescription)", isError: true)
+            return false
+        }
+    }
+
+    func reopenBillReconciliation(billId: Int) async -> Bool {
+        do {
+            let res: GenericActionResponse = try await APIClient.shared.request(
+                "/api/bills/\(billId)/reconciliation/reopen",
+                method: "POST"
+            )
+            await refreshAll(silent: true)
+            showBanner(res.message ?? "已重新開啟帳單待核對狀態")
+            return true
+        } catch {
+            showBanner("重新開啟失敗：\(error.localizedDescription)", isError: true)
+            return false
+        }
+    }
+
+    func deleteBill(_ bill: Bill) async {
+        do {
+            let _: GenericActionResponse = try await APIClient.shared.request("/api/bills/\(bill.id)", method: "DELETE")
+            await refreshAll(silent: true)
+            showBanner("已刪除帳單")
+        } catch {
+            showBanner("刪除帳單失敗：\(error.localizedDescription)", isError: true)
         }
     }
 }

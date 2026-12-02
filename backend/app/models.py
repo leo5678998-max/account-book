@@ -80,6 +80,7 @@ class Bill(Base):
     credit_account_id = Column(Integer, ForeignKey("accounts.id"), nullable=True) # 關聯信用卡帳戶
     paid_date = Column(DateTime, nullable=True)
     paid_transaction_id = Column(Integer, nullable=True)
+    statement_items_json = Column(Text, nullable=True) # AI 擷取之帳單逐筆消費明細 JSON 陣列
     created_at = Column(DateTime, default=datetime.utcnow)
 
     debit_account = relationship("Account", foreign_keys=[debit_account_id], back_populates="bills_to_debit")

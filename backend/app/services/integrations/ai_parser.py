@@ -10,6 +10,100 @@ from google import genai
 from google.genai import types
 from ..stock_service import get_currency_rate_to_twd
 
+PAYMENT_SKIP_KEYWORDS = ("上期繳款", "自動扣繳", "自扣繳款", "謝謝您", "網路繳款", "轉帳繳款", "繳款入帳")
+DEFAULT_STATEMENT_CATEGORY = "其他"
+TX_TYPE_EXPENSE = "EXPENSE"
+TX_TYPE_REFUND = "REFUND"
+
+
+def _normalize_statement_item_date(raw_date: Any, statement_month: Optional[str] = None) -> Optional[str]:
+    """純商業邏輯：正規化信用卡帳單明細日期為 YYYY-MM-DD（支援西元、民國年及 MM/DD 補齊年份）"""
+    if not raw_date:
+        return None
+    s = str(raw_date).strip().replace("/", "-").replace(".", "-")
+    if not s:
+        return None
+
+    # YYYY-MM-DD
+    m_iso = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})$", s)
+    if m_iso:
+        y, mo, d = int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))
+        return f"{y:04d}-{mo:02d}-{d:02d}"
+
+    # 民國年 YYY-MM-DD (例如 115-11-20 -> 2026-11-20)
+    m_roc = re.match(r"^(\d{2,3})-(\d{1,2})-(\d{1,2})$", s)
+    if m_roc:
+        y = int(m_roc.group(1)) + 1911
+        mo, d = int(m_roc.group(2)), int(m_roc.group(3))
+        return f"{y:04d}-{mo:02d}-{d:02d}"
+
+    # MM-DD（依據帳單所屬年月推算年份，處理跨年 12月->1月帳單）
+    m_md = re.match(r"^(\d{1,2})-(\d{1,2})$", s)
+    if m_md:
+        mo, d = int(m_md.group(1)), int(m_md.group(2))
+        inferred_year = datetime.utcnow().year
+        if statement_month and re.match(r"^\d{4}-\d{2}$", str(statement_month)):
+            stmt_y, stmt_m = map(int, str(statement_month).split("-"))
+            inferred_year = stmt_y - 1 if (stmt_m == 1 and mo == 12) else stmt_y
+        return f"{inferred_year:04d}-{mo:02d}-{d:02d}"
+
+    return None
+
+
+def normalize_statement_items(
+    raw_items: Any,
+    statement_month: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    """
+    純商業邏輯：清理並正規化 AI 擷取之信用卡逐筆消費明細清單。
+    - 自動過濾「上期繳款 / 自動扣繳謝謝您」等非消費項目
+    - 負數金額自動轉為 REFUND（刷退）與正數金額
+    """
+    if not isinstance(raw_items, list):
+        return []
+
+    cleaned: List[Dict[str, Any]] = []
+    for idx, item in enumerate(raw_items):
+        if not isinstance(item, dict):
+            continue
+        desc = str(item.get("description") or item.get("merchant") or "").strip()
+        if not desc:
+            continue
+        if any(skip_kw in desc for skip_kw in PAYMENT_SKIP_KEYWORDS):
+            continue
+
+        raw_amt = item.get("amount", 0)
+        if isinstance(raw_amt, str):
+            raw_amt = raw_amt.replace(",", "").replace("NT$", "").replace("$", "").strip()
+        try:
+            amt_val = float(raw_amt)
+        except (ValueError, TypeError):
+            continue
+
+        if abs(amt_val) < 0.01:
+            continue
+
+        raw_type = str(item.get("tx_type") or TX_TYPE_EXPENSE).strip().upper()
+        if amt_val < 0 or raw_type == TX_TYPE_REFUND:
+            tx_type = TX_TYPE_REFUND
+            amt_val = abs(amt_val)
+        else:
+            tx_type = TX_TYPE_EXPENSE
+
+        norm_date = _normalize_statement_item_date(item.get("date"), statement_month=statement_month)
+        category = str(item.get("category") or DEFAULT_STATEMENT_CATEGORY).strip() or DEFAULT_STATEMENT_CATEGORY
+
+        cleaned.append({
+            "item_id": f"stmt_{len(cleaned) + 1}",
+            "date": norm_date,
+            "description": desc,
+            "amount": round(amt_val, 2),
+            "tx_type": tx_type,
+            "category": category,
+        })
+
+    return cleaned
+
 def get_password_candidates(passwords: Optional[Union[str, List[str]]]) -> List[str]:
     """根據輸入的密碼清單或字串，自動衍生全大寫、全小寫等候選密碼清單以適應不同銀行"""
     if not passwords:
@@ -111,7 +205,7 @@ def parse_document_with_gemini(
                 }
         except Exception:
             pass
-        extracted_text = extract_pdf_first_pages_text(clean_bytes, None, max_pages=3)
+        extracted_text = extract_pdf_first_pages_text(clean_bytes, None, max_pages=10)
         mime_type = "application/pdf"
     elif lower_name.endswith((".jpg", ".jpeg")):
         mime_type = "image/jpeg"
@@ -167,6 +261,17 @@ def parse_document_with_gemini(
 11. statement_date: 格式為 "YYYY-MM-DD"。單據開立日或帳單結帳日。
 
 12. confidence_summary: 簡述辨識成果，說明商家/機構、單據類型、幣別、金額與日期。
+
+13. statement_items: 若 document_type 為 "CREDIT_CARD_BILL"，請擷取帳單內所有的「逐筆消費與刷退明細清單」(Array of Objects；若非信用卡帳單則回傳空陣列 [])。
+    - 請排除「上期繳款、自動扣繳謝謝您」等還款紀錄，僅保留本期各項新增刷卡消費、分期入帳、手續費與刷退折抵。
+    - 每一筆物件格式為：
+      {
+        "date": "YYYY-MM-DD" (消費日，若為民國年或 MM/DD 請換算補齊西元年),
+        "description": "帳單特店名稱",
+        "amount": 120.0 (新台幣正數 float),
+        "tx_type": "EXPENSE" 或 "REFUND" (若為負數刷退/退貨請填 "REFUND"),
+        "category": "飲食" / "日常採買" / "交通" / "購物" / "娛樂" / "醫療" / "其他"
+      }
 
 請務必只輸出合法的 JSON 字串。
 """
@@ -242,6 +347,10 @@ def parse_document_with_gemini(
                     except (ValueError, TypeError):
                         data["total_amount"] = orig_amount
 
+            data["statement_items"] = normalize_statement_items(
+                data.get("statement_items"),
+                statement_month=data.get("statement_month"),
+            )
             return data
 
         except Exception as e:

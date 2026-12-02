@@ -1,3 +1,5 @@
+import json
+import re
 from datetime import datetime, date, timedelta
 from typing import Optional, List, Dict, Any
 from fastapi import HTTPException
@@ -9,16 +11,225 @@ from ..schemas import (
     ReconciliationOverview,
     ReconciliationItem,
     ReconciliationQuickAddRequest,
+    StatementMatchResultItem,
 )
 
 SETTLEMENT_MODE_TRANSFER = "TRANSFER"
 SETTLEMENT_MODE_EXPENSE = "EXPENSE"
+SETTLEMENT_MODE_VERIFY_ONLY = "VERIFY_ONLY"
 CATEGORY_CREDIT_CARD = "信用卡費"
 TX_TYPE_EXPENSE = "EXPENSE"
 TX_TYPE_REFUND = "REFUND"
 TX_TYPE_TRANSFER = "TRANSFER"
 BILL_STATUS_PAID = "PAID"
 BILL_STATUS_PENDING = "PENDING"
+BILL_STATUS_VERIFIED = "VERIFIED"
+
+MATCH_STATUS_EXACT = "EXACT_MATCH"
+MATCH_STATUS_AMOUNT_DIFF = "AMOUNT_DIFF"
+MATCH_STATUS_MISSING = "MISSING_IN_LEDGER"
+
+EXACT_MATCH_MAX_DAYS = 5
+DIFF_MATCH_MAX_DAYS = 3
+
+
+# ==============================================================================
+# 純商業邏輯：AI 帳單逐筆明細 vs 帳本紀錄智慧比對引擎 (零資料庫相依)
+# ==============================================================================
+def _parse_any_date(val: Any) -> Optional[date]:
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    s = str(val).strip()
+    if len(s) >= 10:
+        try:
+            return datetime.strptime(s[:10], "%Y-%m-%d").date()
+        except Exception:
+            return None
+    return None
+
+
+def _clean_merchant_tokens(desc: str) -> str:
+    s = (desc or "").lower()
+    s = re.sub(r"\[對帳補登\]|\[退款\]|linepay\*|line pay|apple pay|街口", "", s)
+    s = re.sub(r"[^\w\u4e00-\u9fff]", "", s)
+    return s.strip()
+
+
+def _merchant_similarity_score(stmt_desc: str, tx_desc: str) -> int:
+    a = _clean_merchant_tokens(stmt_desc)
+    b = _clean_merchant_tokens(tx_desc)
+    if not a or not b:
+        return 0
+    if a == b:
+        return 100
+    if a in b or b in a:
+        return 70
+    # 檢查是否有連續 2 個以上相同字元（例如「全聯福利中心」與「全聯」、「路易莎咖啡」與「路易莎」）
+    for length in range(min(len(a), len(b)), 1, -1):
+        for i in range(len(a) - length + 1):
+            sub = a[i:i + length]
+            if sub in b:
+                return 30 + length * 5
+    return 0
+
+
+def compare_statement_items_with_ledger(
+    statement_items: List[Dict[str, Any]],
+    ledger_txs: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    純邏輯比對：將信用卡帳單擷取出的逐筆明細與帳本交易紀錄逐一配對。
+    回傳：
+    - matches: 每筆帳單項目的配對狀態 (EXACT_MATCH / AMOUNT_DIFF / MISSING_IN_LEDGER)
+    - exact_matched_tx_ids: 金額與日期完全相符之帳本交易 ID 集合
+    - unbilled_tx_ids: 帳本內存在但未出現在本期帳單明細中的交易 ID 清單
+    """
+    if not statement_items:
+        return {
+            "matches": [],
+            "exact_matched_tx_ids": set(),
+            "exact_count": 0,
+            "diff_count": 0,
+            "missing_count": 0,
+            "unbilled_tx_ids": [],
+        }
+
+    used_tx_ids = set()
+    exact_matched_tx_ids = set()
+    results_by_idx: Dict[int, Dict[str, Any]] = {}
+
+    # 第一輪：金額完全相等 (EXACT_MATCH) 且日期差距在容許天數內
+    for idx, stmt in enumerate(statement_items):
+        stmt_amt = float(stmt.get("amount") or 0.0)
+        stmt_type = str(stmt.get("tx_type") or TX_TYPE_EXPENSE).upper()
+        stmt_date = _parse_any_date(stmt.get("date"))
+        stmt_desc = str(stmt.get("description") or "")
+
+        best_tx = None
+        best_score = -9999
+
+        for tx in ledger_txs:
+            tx_id = int(tx["id"])
+            if tx_id in used_tx_ids:
+                continue
+            if str(tx.get("tx_type") or TX_TYPE_EXPENSE).upper() != stmt_type:
+                continue
+            tx_amt = float(tx.get("amount") or 0.0)
+            if abs(tx_amt - stmt_amt) >= 0.01:
+                continue
+
+            tx_date = _parse_any_date(tx.get("date"))
+            day_diff = abs((tx_date - stmt_date).days) if (tx_date and stmt_date) else 0
+            if tx_date and stmt_date and day_diff > EXACT_MATCH_MAX_DAYS:
+                continue
+
+            sim = _merchant_similarity_score(stmt_desc, str(tx.get("description") or ""))
+            score = sim * 10 - day_diff
+            if score > best_score:
+                best_score = score
+                best_tx = tx
+
+        if best_tx is not None:
+            tx_id = int(best_tx["id"])
+            used_tx_ids.add(tx_id)
+            exact_matched_tx_ids.add(tx_id)
+            tx_d = _parse_any_date(best_tx.get("date"))
+            results_by_idx[idx] = {
+                "item_id": str(stmt.get("item_id") or f"stmt_{idx + 1}"),
+                "date": stmt.get("date"),
+                "description": stmt_desc,
+                "statement_amount": stmt_amt,
+                "tx_type": stmt_type,
+                "category": str(stmt.get("category") or "其他"),
+                "match_status": MATCH_STATUS_EXACT,
+                "matched_transaction_id": tx_id,
+                "matched_description": str(best_tx.get("description") or ""),
+                "matched_date": tx_d.isoformat() if tx_d else None,
+                "matched_amount": float(best_tx.get("amount") or 0.0),
+                "amount_diff": 0.0,
+            }
+
+    # 第二輪：商家相似且日期接近，但金額有差異 (AMOUNT_DIFF，如匯差或海外手續費)
+    for idx, stmt in enumerate(statement_items):
+        if idx in results_by_idx:
+            continue
+        stmt_amt = float(stmt.get("amount") or 0.0)
+        stmt_type = str(stmt.get("tx_type") or TX_TYPE_EXPENSE).upper()
+        stmt_date = _parse_any_date(stmt.get("date"))
+        stmt_desc = str(stmt.get("description") or "")
+
+        best_tx = None
+        best_score = 0
+
+        for tx in ledger_txs:
+            tx_id = int(tx["id"])
+            if tx_id in used_tx_ids:
+                continue
+            if str(tx.get("tx_type") or TX_TYPE_EXPENSE).upper() != stmt_type:
+                continue
+
+            tx_date = _parse_any_date(tx.get("date"))
+            if tx_date and stmt_date and abs((tx_date - stmt_date).days) > DIFF_MATCH_MAX_DAYS:
+                continue
+
+            sim = _merchant_similarity_score(stmt_desc, str(tx.get("description") or ""))
+            if sim > best_score:
+                best_score = sim
+                best_tx = tx
+
+        if best_tx is not None and best_score >= 35:
+            tx_id = int(best_tx["id"])
+            used_tx_ids.add(tx_id)
+            tx_amt = float(best_tx.get("amount") or 0.0)
+            tx_d = _parse_any_date(best_tx.get("date"))
+            results_by_idx[idx] = {
+                "item_id": str(stmt.get("item_id") or f"stmt_{idx + 1}"),
+                "date": stmt.get("date"),
+                "description": stmt_desc,
+                "statement_amount": stmt_amt,
+                "tx_type": stmt_type,
+                "category": str(stmt.get("category") or "其他"),
+                "match_status": MATCH_STATUS_AMOUNT_DIFF,
+                "matched_transaction_id": tx_id,
+                "matched_description": str(best_tx.get("description") or ""),
+                "matched_date": tx_d.isoformat() if tx_d else None,
+                "matched_amount": tx_amt,
+                "amount_diff": round(stmt_amt - tx_amt, 2),
+            }
+        else:
+            results_by_idx[idx] = {
+                "item_id": str(stmt.get("item_id") or f"stmt_{idx + 1}"),
+                "date": stmt.get("date"),
+                "description": stmt_desc,
+                "statement_amount": stmt_amt,
+                "tx_type": stmt_type,
+                "category": str(stmt.get("category") or "其他"),
+                "match_status": MATCH_STATUS_MISSING,
+                "matched_transaction_id": None,
+                "matched_description": None,
+                "matched_date": None,
+                "matched_amount": None,
+                "amount_diff": stmt_amt,
+            }
+
+    ordered_matches = [results_by_idx[i] for i in range(len(statement_items))]
+    exact_cnt = sum(1 for m in ordered_matches if m["match_status"] == MATCH_STATUS_EXACT)
+    diff_cnt = sum(1 for m in ordered_matches if m["match_status"] == MATCH_STATUS_AMOUNT_DIFF)
+    missing_cnt = sum(1 for m in ordered_matches if m["match_status"] == MATCH_STATUS_MISSING)
+    unbilled_ids = [int(tx["id"]) for tx in ledger_txs if int(tx["id"]) not in used_tx_ids]
+
+    return {
+        "matches": ordered_matches,
+        "exact_matched_tx_ids": exact_matched_tx_ids,
+        "exact_count": exact_cnt,
+        "diff_count": diff_cnt,
+        "missing_count": missing_cnt,
+        "unbilled_tx_ids": unbilled_ids,
+    }
 
 
 def find_matching_credit_account(db: Session, bill: Bill, user_id: int) -> Optional[Account]:
@@ -193,6 +404,30 @@ def get_bill_reconciliation_overview(
     # 建立帳戶名稱快取
     acc_map = {a.id: a.name for a in db.query(Account).filter(Account.user_id == user_id).all()}
 
+    # 3.5. 若帳單含有 AI 解析之逐筆消費明細，執行智慧自動比對
+    raw_stmt_items: List[Dict[str, Any]] = []
+    if getattr(bill, "statement_items_json", None):
+        try:
+            parsed_stmt = json.loads(bill.statement_items_json)
+            if isinstance(parsed_stmt, list):
+                raw_stmt_items = parsed_stmt
+        except Exception:
+            raw_stmt_items = []
+
+    ledger_dicts = [
+        {
+            "id": tx.id,
+            "date": tx.date,
+            "amount": float(tx.amount or 0.0),
+            "tx_type": tx.tx_type,
+            "description": tx.description or tx.category or "",
+        }
+        for tx in txs
+    ]
+    match_summary = compare_statement_items_with_ledger(raw_stmt_items, ledger_dicts)
+    has_any_manual_check = any(bool(tx.is_reconciled or tx.bill_id == bill.id) for tx in txs)
+    auto_checked_ids = set() if has_any_manual_check else match_summary["exact_matched_tx_ids"]
+
     # 4. 計算核對統計
     tx_items: List[ReconciliationItem] = []
     reconciled_sum = 0.0
@@ -200,8 +435,8 @@ def get_bill_reconciliation_overview(
     unreconciled_count = 0
 
     for tx in txs:
-        # 判定是否已對帳
-        is_rec = bool(tx.is_reconciled or tx.bill_id == bill.id)
+        # 判定是否已對帳（若尚未手動勾選且 AI 逐筆比對完全相符，自動預先勾選）
+        is_rec = bool(tx.is_reconciled or tx.bill_id == bill.id or tx.id in auto_checked_ids)
         amt = float(tx.amount or 0.0)
 
         # 退款在帳單中視為折抵（負項），支出為正項
@@ -232,6 +467,8 @@ def get_bill_reconciliation_overview(
     difference = round(float(bill.total_amount or 0.0) - reconciled_sum, 2)
     is_balanced = abs(difference) < 0.01
 
+    stmt_match_models = [StatementMatchResultItem(**m) for m in match_summary["matches"]]
+
     return {
         "bill_id": bill.id,
         "bank_name": bill.bank_name,
@@ -251,6 +488,14 @@ def get_bill_reconciliation_overview(
         "reconciled_amount": reconciled_sum,
         "difference": difference,
         "is_balanced": is_balanced,
+        "has_statement_items": len(raw_stmt_items) > 0,
+        "statement_items_count": len(raw_stmt_items),
+        "exact_match_count": match_summary["exact_count"],
+        "amount_diff_count": match_summary["diff_count"],
+        "missing_in_ledger_count": match_summary["missing_count"],
+        "unbilled_ledger_count": len(match_summary["unbilled_tx_ids"]),
+        "statement_matches": stmt_match_models,
+        "unbilled_transaction_ids": match_summary["unbilled_tx_ids"],
         "transactions": tx_items
     }
 
@@ -320,12 +565,14 @@ def quick_add_reconciliation_transaction(
     now = req.date or (datetime.combine(bill.statement_date, datetime.min.time()) if bill.statement_date else datetime.utcnow())
     tx_amt = abs(float(req.amount))
     tx_type = req.tx_type.upper() if req.tx_type else TX_TYPE_EXPENSE
+    affects_bal = getattr(req, "affects_balance", True)
 
-    # 調整餘額 (EXPENSE 減餘額, REFUND 加餘額)
-    if tx_type == TX_TYPE_REFUND:
-        acc.balance += tx_amt
-    else:
-        acc.balance -= tx_amt
+    # 調整餘額 (若 affects_balance=True 則 EXPENSE 減餘額, REFUND 加餘額)
+    if affects_bal:
+        if tx_type == TX_TYPE_REFUND:
+            acc.balance += tx_amt
+        else:
+            acc.balance -= tx_amt
 
     new_tx = Transaction(
         user_id=user_id,
@@ -336,6 +583,7 @@ def quick_add_reconciliation_transaction(
         category=req.category or "其他",
         description=f"[對帳補登] {req.description or bill.bank_name}",
         bill_id=bill.id,
+        affects_balance=affects_bal,
         is_reconciled=True,
         reconciled_at=datetime.utcnow()
     )
@@ -448,4 +696,67 @@ def execute_bill_reconciliation_settlement(
         "message": f"帳單已完成對帳核銷！已從【{debit_acc.name}】扣款 NT$ {bill_amount:,.0f}",
         "paid_transaction_id": settlement_tx.id,
         "reconciled_items_count": len(reconciled_transaction_ids or [])
+    }
+
+
+def verify_bill_without_payment(
+    db: Session,
+    bill_id: int,
+    user_id: int,
+    reconciled_transaction_ids: Optional[List[int]] = None,
+    note: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    純核對結案模式（不扣款、不產生重複信用卡費支出）：
+    1. 將勾選之消費紀錄標記為 is_reconciled = True 並關聯此 bill_id
+    2. 將帳單狀態設為 VERIFIED（已核對無誤）
+    3. 完全不變動任何銀行或現金帳戶餘額
+    """
+    bill = db.query(Bill).filter(Bill.id == bill_id, Bill.user_id == user_id).first()
+    if not bill:
+        raise HTTPException(status_code=404, detail="找不到指定帳單")
+
+    now = datetime.utcnow()
+    checked_count = 0
+
+    if reconciled_transaction_ids:
+        txs = db.query(Transaction).filter(
+            Transaction.id.in_(reconciled_transaction_ids),
+            Transaction.user_id == user_id,
+        ).all()
+        for t in txs:
+            t.is_reconciled = True
+            t.bill_id = bill.id
+            t.reconciled_at = now
+        checked_count = len(txs)
+
+    bill.status = BILL_STATUS_VERIFIED
+    bill.paid_date = now
+    db.commit()
+
+    return {
+        "status": "success",
+        "bill_status": BILL_STATUS_VERIFIED,
+        "message": f"已完成【{bill.bank_name}】帳單消費核對（共標記 {checked_count} 筆明細，未執行重複扣款）",
+        "reconciled_items_count": checked_count,
+    }
+
+
+def reopen_bill_reconciliation(
+    db: Session,
+    bill_id: int,
+    user_id: int,
+) -> Dict[str, Any]:
+    """將已核對之帳單重新設回 PENDING 待核對狀態，供使用者隨時複查"""
+    bill = db.query(Bill).filter(Bill.id == bill_id, Bill.user_id == user_id).first()
+    if not bill:
+        raise HTTPException(status_code=404, detail="找不到指定帳單")
+
+    bill.status = BILL_STATUS_PENDING
+    db.commit()
+
+    return {
+        "status": "success",
+        "bill_status": BILL_STATUS_PENDING,
+        "message": f"已重新開啟【{bill.bank_name}】帳單核對狀態",
     }

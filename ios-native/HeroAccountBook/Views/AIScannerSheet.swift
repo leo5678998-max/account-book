@@ -189,6 +189,20 @@ struct AIScannerSheet: View {
                 }
             }
 
+            if let items = parsed.statement_items, !items.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "list.bullet.clipboard.fill")
+                        .foregroundColor(store.palette.accent)
+                    Text("已自動擷取 \(items.count) 筆帳單逐筆消費明細，儲存後即可進入智慧抓漏比對！")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(store.palette.accent)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(store.palette.accent.opacity(0.14))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
             if let summary = parsed.confidence_summary, !summary.isEmpty {
                 Text(summary)
                     .font(.caption2)
@@ -262,7 +276,8 @@ struct AIScannerSheet: View {
                     exchange_rate: parsed.exchange_rate ?? 1.0,
                     account_id: selectedAccountId > 0 ? selectedAccountId : store.accounts.first?.id,
                     minimum_amount: parsed.minimum_amount ?? 0,
-                    notes: parsed.notes
+                    notes: parsed.notes,
+                    statement_items: parsed.statement_items
                 )
                 let _: BatchSaveResponse = try await APIClient.shared.requestWithBody(
                     "/api/ai/batch-save",

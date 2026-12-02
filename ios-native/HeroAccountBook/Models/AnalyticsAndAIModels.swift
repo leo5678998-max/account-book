@@ -52,7 +52,99 @@ struct MonthlyTrendsResponse: Codable, Equatable {
     let months_data: [MonthlyTrendItem]
 }
 
-// MARK: - AI Document Scanner Models
+// MARK: - AI Document Scanner & Statement Reconciliation Models
+
+struct StatementLineItem: Codable, Identifiable, Equatable {
+    var id: String { item_id.isEmpty ? "\(description)-\(amount)-\(date ?? "")" : item_id }
+    let item_id: String
+    let date: String?
+    let description: String
+    let amount: Double
+    let tx_type: String
+    let category: String
+}
+
+struct StatementMatchResultItem: Codable, Identifiable, Equatable {
+    var id: String { item_id }
+    let item_id: String
+    let date: String?
+    let description: String
+    let statement_amount: Double
+    let tx_type: String
+    let category: String
+    let match_status: String // EXACT_MATCH, AMOUNT_DIFF, MISSING_IN_LEDGER
+    let matched_transaction_id: Int?
+    let matched_description: String?
+    let matched_date: String?
+    let matched_amount: Double?
+    let amount_diff: Double
+}
+
+struct ReconciliationItem: Codable, Identifiable, Equatable {
+    let id: Int
+    let date: String
+    let amount: Double
+    let tx_type: String
+    let category: String
+    let description: String?
+    let account_id: Int
+    let account_name: String?
+    var is_reconciled: Bool
+    let reconciled_at: String?
+    let bill_id: Int?
+}
+
+struct ReconciliationOverview: Codable, Equatable {
+    let bill_id: Int
+    let bank_name: String
+    let statement_month: String?
+    let statement_date: String?
+    let statement_start_date: String?
+    let statement_end_date: String?
+    let due_date: String
+    let bill_total_amount: Double
+    let bill_status: String
+    let debit_account_id: Int?
+    let credit_account_id: Int?
+    let credit_account_name: String?
+
+    let matched_count: Int
+    let reconciled_count: Int
+    let unreconciled_count: Int
+    let reconciled_amount: Double
+    let difference: Double
+    let is_balanced: Bool
+
+    let has_statement_items: Bool
+    let statement_items_count: Int
+    let exact_match_count: Int
+    let amount_diff_count: Int
+    let missing_in_ledger_count: Int
+    let unbilled_ledger_count: Int
+    let statement_matches: [StatementMatchResultItem]
+    let unbilled_transaction_ids: [Int]
+    var transactions: [ReconciliationItem]
+}
+
+struct ReconciliationCheckRequest: Codable {
+    let transaction_ids: [Int]
+    let is_reconciled: Bool
+}
+
+struct ReconciliationQuickAddRequest: Codable {
+    let date: String?
+    let amount: Double
+    let category: String
+    let description: String
+    let tx_type: String
+    let credit_account_id: Int?
+    let affects_balance: Bool
+}
+
+struct ReconciliationVerifyOnlyRequest: Codable {
+    let reconciled_transaction_ids: [Int]
+    let note: String?
+}
 
 struct DocumentParseResponse: Codable {
     let success: Bool
@@ -71,6 +163,7 @@ struct DocumentParseResponse: Codable {
     let currency: String?
     let original_amount: Double?
     let exchange_rate: Double?
+    let statement_items: [StatementLineItem]?
 }
 
 struct BatchApplyItem: Codable {
@@ -87,6 +180,7 @@ struct BatchApplyItem: Codable {
     let account_id: Int?
     let minimum_amount: Double?
     let notes: String?
+    let statement_items: [StatementLineItem]?
 }
 
 struct BatchSaveRequest: Codable {
