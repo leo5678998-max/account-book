@@ -22,15 +22,28 @@ struct OnboardingWizardView: View {
     // Step 4: Payment methods state
     @State private var draftPaymentMethods: [PaymentMethodItem] = []
     @State private var newPaymentName: String = ""
+
+    // Step 5: AI Key, Gmail 16-digit App Password & Default PDF Passwords
+    @State private var geminiKeyInput: String = ""
+    @State private var imapEmailInput: String = ""
+    @State private var imapAppPasswordInput: String = ""
+    @State private var idCardPasswordInput: String = ""
+    @State private var dbsPdfPasswordInput: String = ""
+    @State private var isTestingImap: Bool = false
+    @State private var imapTestFeedback: String?
+    @State private var imapTestSuccess: Bool = false
+
     @State private var isCompleting: Bool = false
 
     private var totalDisplaySteps: Int {
-        selectedMode == .expenseOnly ? 2 : 4
+        selectedMode == .expenseOnly ? 3 : 5
     }
 
     private var currentDisplayStepIndex: Int {
         if selectedMode == .expenseOnly {
-            return step == 1 ? 1 : 2
+            if step == 1 { return 1 }
+            if step == 4 { return 2 }
+            return 3
         }
         return step
     }
@@ -49,8 +62,10 @@ struct OnboardingWizardView: View {
                             step2AccountsAndSalary
                         case 3:
                             step3RecurringAndStocks
-                        default:
+                        case 4:
                             step4PaymentMethods
+                        default:
+                            step5AIAndEmailAutomation
                         }
                     }
                     .padding(18)
@@ -113,7 +128,8 @@ struct OnboardingWizardView: View {
         case 1: return "選擇記帳模式"
         case 2: return "帳戶存款與月薪"
         case 3: return "固定開銷與股票資產"
-        default: return "支付方式扣款設定"
+        case 4: return "支付方式扣款設定"
+        default: return "AI 金鑰與帳單密碼設定"
         }
     }
 
@@ -450,6 +466,165 @@ struct OnboardingWizardView: View {
         }
     }
 
+    // MARK: - Step 5: AI Key, Gmail 16-digit App Password & PDF Default Passwords
+
+    private var step5AIAndEmailAutomation: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("AI 智慧辨識與自動帳單設定（可選填）")
+                    .font(.headline.weight(.bold))
+                Text("預先填好以下資訊，即可一鍵使用「AI 拍發票／帳單明細擷取」、「閣樓老電腦顧問」與「信箱自動收電子帳單」！手邊若暫無金鑰也可直接略過，稍後至右上角設定補填。")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            // 1. Gemini API Key
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("1. Gemini API 金鑰", systemImage: "sparkles")
+                        .font(.subheadline.weight(.bold))
+                    Spacer()
+                    statusChip(
+                        configured: store.settingsStatus.has_gemini_api_key,
+                        configuredText: "雲端已設定",
+                        pendingText: "推薦設定"
+                    )
+                }
+                Text("負責收據拍照辨識、信用卡 PDF 逐筆明細擷取與 AI 財務顧問。")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+
+                SecureField(
+                    store.settingsStatus.has_gemini_api_key ? "雲端已存有金鑰（留空即維持原設定）" : "貼上 AIza 開頭之 Gemini API Key",
+                    text: $geminiKeyInput
+                )
+                .textFieldStyle(.roundedBorder)
+                .font(.subheadline)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+
+                if let url = URL(string: "https://aistudio.google.com/apikey") {
+                    Link(destination: url) {
+                        Label("前往 Google AI Studio 免費申請 API Key ↗", systemImage: "safari")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(store.palette.accent)
+                    }
+                }
+            }
+            .padding(14)
+            .background(store.palette.cardBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+            // 2. Gmail & 16-digit App Password
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("2. Gmail 信箱與 16 碼應用程式密碼", systemImage: "envelope.badge.shield.half.filled")
+                        .font(.subheadline.weight(.bold))
+                    Spacer()
+                    statusChip(
+                        configured: store.settingsStatus.is_imap_configured,
+                        configuredText: "已綁定信箱",
+                        pendingText: "選填設定"
+                    )
+                }
+                Text("供雲端伺服器自動收取各家銀行寄來的信用卡電子帳單（請填 Google 兩步驟驗證之 16 碼應用程式密碼，非一般登入密碼）。")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+
+                TextField("Gmail 信箱（例如 yourname@gmail.com）", text: $imapEmailInput)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.subheadline)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+
+                SecureField(
+                    store.settingsStatus.is_imap_configured ? "雲端已存有 16 碼密碼（留空維持不變）" : "輸入 16 碼應用程式密碼（可含空白）",
+                    text: $imapAppPasswordInput
+                )
+                .textFieldStyle(.roundedBorder)
+                .font(.subheadline)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+
+                HStack {
+                    Button {
+                        testImapConnectionNow()
+                    } label: {
+                        Label(isTestingImap ? "測試中..." : "測試信箱連線", systemImage: "bolt.horizontal.circle.fill")
+                            .font(.caption.weight(.bold))
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isTestingImap || imapEmailInput.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                    Spacer()
+
+                    if let url = URL(string: "https://myaccount.google.com/apppasswords") {
+                        Link(destination: url) {
+                            Text("產生 16 碼密碼 ↗")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(store.palette.accent)
+                        }
+                    }
+                }
+
+                if let msg = imapTestFeedback {
+                    Text(msg)
+                        .font(.caption2.weight(.medium))
+                        .foregroundColor(imapTestSuccess ? store.palette.secondaryAccent : .orange)
+                }
+            }
+            .padding(14)
+            .background(store.palette.cardBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+            // 3. Default Credit Card PDF Passwords
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("3. 信用卡帳單預設解密密碼", systemImage: "lock.doc.fill")
+                        .font(.subheadline.weight(.bold))
+                    Spacer()
+                    statusChip(
+                        configured: store.settingsStatus.has_pdf_password,
+                        configuredText: "已設定密碼",
+                        pendingText: "推薦設定"
+                    )
+                }
+                Text("各家銀行 PDF 電子帳單多以「身分證字號」或「生日＋末四碼」加密。預先填好後，系統解鎖帳單時會自動轉換大小寫並依序嘗試，免每次重打！")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+
+                SecureField(
+                    store.settingsStatus.has_pdf_password ? "預設密碼 1：雲端已設定（留空維持不變）" : "預設密碼 1：身分證字號（最常用）",
+                    text: $idCardPasswordInput
+                )
+                .textFieldStyle(.roundedBorder)
+                .font(.subheadline)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+
+                SecureField("備用密碼 2：生日或特定銀行專屬密碼（選填）", text: $dbsPdfPasswordInput)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.subheadline)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+            .padding(14)
+            .background(store.palette.cardBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+    }
+
+    private func statusChip(configured: Bool, configuredText: String, pendingText: String) -> some View {
+        Text(configured ? "✅ \(configuredText)" : pendingText)
+            .font(.caption2.weight(.bold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background((configured ? Color.green : Color.white).opacity(0.15))
+            .foregroundColor(configured ? .green : .secondary)
+            .clipShape(Capsule())
+    }
+
     // MARK: - Bottom Navigation Bar
 
     private var bottomActionBar: some View {
@@ -474,7 +649,7 @@ struct OnboardingWizardView: View {
                 }
             }
 
-            if step < 4 {
+            if step < 5 {
                 Button {
                     withAnimation {
                         if step == 1 && selectedMode == .expenseOnly {
@@ -520,6 +695,7 @@ struct OnboardingWizardView: View {
         salaryPayDay = store.settingsStatus.salary_pay_day
         autoSalaryIncome = store.settingsStatus.auto_salary_income
         salaryAccountId = store.settingsStatus.salary_account_id ?? (store.accounts.first?.id ?? 0)
+        imapEmailInput = store.settingsStatus.imap_email ?? ""
 
         let fallbackId = store.accounts.first?.id ?? 1
         let cashId = store.accounts.first(where: { $0.typeEnum == .cash || $0.name.contains("現金") || $0.name.contains("錢包") })?.id ?? fallbackId
@@ -537,6 +713,36 @@ struct OnboardingWizardView: View {
         }
     }
 
+    private func testImapConnectionNow() {
+        isTestingImap = true
+        imapTestFeedback = nil
+        let email = imapEmailInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pwd = imapAppPasswordInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            do {
+                let res: ImapTestResponse = try await APIClient.shared.requestWithBody(
+                    "/api/settings/test-imap",
+                    method: "POST",
+                    body: ImapTestRequest(
+                        imap_email: email,
+                        imap_app_password: pwd.isEmpty ? nil : pwd
+                    )
+                )
+                imapTestSuccess = res.success
+                imapTestFeedback = res.message
+            } catch {
+                imapTestSuccess = false
+                imapTestFeedback = error.localizedDescription
+            }
+            isTestingImap = false
+        }
+    }
+
+    private func nonEmptyOrNil(_ s: String) -> String? {
+        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     private func finishSetup() {
         isCompleting = true
         let salaryVal = selectedMode == .fullAsset ? Double(monthlySalaryText) : nil
@@ -546,7 +752,12 @@ struct OnboardingWizardView: View {
             salary_pay_day: selectedMode == .fullAsset ? salaryPayDay : nil,
             auto_salary_income: selectedMode == .fullAsset ? autoSalaryIncome : nil,
             salary_account_id: (selectedMode == .fullAsset && salaryAccountId > 0) ? salaryAccountId : nil,
-            payment_methods: draftPaymentMethods
+            payment_methods: draftPaymentMethods,
+            gemini_api_key: nonEmptyOrNil(geminiKeyInput),
+            imap_email: nonEmptyOrNil(imapEmailInput),
+            imap_app_password: nonEmptyOrNil(imapAppPasswordInput),
+            id_card_password: nonEmptyOrNil(idCardPasswordInput),
+            dbs_pdf_password: nonEmptyOrNil(dbsPdfPasswordInput)
         )
         Task {
             let ok = await store.completeOnboarding(req)

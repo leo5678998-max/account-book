@@ -180,6 +180,35 @@ class TestOnboardingEndpointsAndWebhookIntegration(unittest.TestCase):
         self.assertEqual(wh_data["account_name"], "台新 Richart")
         self.assertEqual(wh_data["account_balance"], 19820.0)
 
+    def test_complete_onboarding_saves_ai_imap_and_pdf_passwords(self):
+        payload = {
+            "app_mode": "EXPENSE_ONLY",
+            "gemini_api_key": "test-gemini-key-123",
+            "imap_email": "hero@gmail.com",
+            "imap_app_password": "abcd efgh ijkl mnop",
+            "id_card_password": "A123456789",
+            "dbs_pdf_password": "01018899",
+        }
+        r1 = self.client.post("/api/onboarding/complete", json=payload, headers=self.headers)
+        self.assertEqual(r1.status_code, 200)
+        body1 = r1.json()
+        self.assertTrue(body1["has_gemini_api_key"])
+        self.assertTrue(body1["is_imap_configured"])
+        self.assertEqual(body1["imap_email"], "hero@gmail.com")
+        self.assertTrue(body1["has_pdf_password"])
+
+        # 二次開啟精靈留空送出時，不得覆蓋清空既有金鑰與密碼
+        r2 = self.client.post(
+            "/api/onboarding/complete",
+            json={"app_mode": "EXPENSE_ONLY", "gemini_api_key": ""},
+            headers=self.headers,
+        )
+        self.assertEqual(r2.status_code, 200)
+        body2 = r2.json()
+        self.assertTrue(body2["has_gemini_api_key"])
+        self.assertTrue(body2["is_imap_configured"])
+        self.assertTrue(body2["has_pdf_password"])
+
 
 if __name__ == "__main__":
     unittest.main()

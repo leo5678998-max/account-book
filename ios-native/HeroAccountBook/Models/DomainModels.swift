@@ -313,6 +313,11 @@ struct OnboardingCompleteRequest: Codable {
     let auto_salary_income: Bool?
     let salary_account_id: Int?
     let payment_methods: [PaymentMethodItem]?
+    let gemini_api_key: String?
+    let imap_email: String?
+    let imap_app_password: String?
+    let id_card_password: String?
+    let dbs_pdf_password: String?
 }
 
 struct OnboardingStateResponse: Codable, Equatable {
@@ -320,4 +325,18 @@ struct OnboardingStateResponse: Codable, Equatable {
     let app_mode: String
     let default_ledger_account_id: Int?
     let payment_methods: [PaymentMethodItem]
+    let has_gemini_api_key: Bool?
+    let is_imap_configured: Bool?
+    let imap_email: String?
+    let has_pdf_password: Bool?
+}
+
+struct ImapTestRequest: Codable {
+    let imap_email: String?
+    let imap_app_password: String?
+}
+
+struct ImapTestResponse: Codable {
+    let success: Bool
+    let message: String
 }

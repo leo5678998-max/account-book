@@ -17,6 +17,8 @@ struct SettingsSheet: View {
     @State private var geminiKeyInput = ""
     @State private var imapEmailInput = ""
     @State private var imapPasswordInput = ""
+    @State private var idCardPasswordInput = ""
+    @State private var dbsPdfPasswordInput = ""
     @State private var monthlySalaryInput = ""
     @State private var autoDebitBills = false
     @State private var autoSalaryIncome = false
@@ -151,10 +153,13 @@ struct SettingsSheet: View {
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                     SecureField("Gmail 16 碼應用程式密碼（留空維持不變）", text: $imapPasswordInput)
-                    TextField("基準月薪 (NT$)", text: $monthlySalaryInput)
-                        .keyboardType(.numberPad)
-                    Toggle("到期自動扣繳信用卡帳單", isOn: $autoDebitBills)
-                    Toggle("每月發薪日自動入帳薪資", isOn: $autoSalaryIncome)
+                    SecureField("帳單預設密碼 1：身分證字號（留空維持不變）", text: $idCardPasswordInput)
+                    SecureField("帳單預設密碼 2：特定銀行密碼（選填）", text: $dbsPdfPasswordInput)
+                    if !store.isExpenseOnlyMode {
+                        TextField("基準月薪 (NT$)", text: $monthlySalaryInput)
+                            .keyboardType(.numberPad)
+                        Toggle("每月發薪日自動入帳薪資", isOn: $autoSalaryIncome)
+                    }
 
                     Button(isSavingSettings ? "同步設定中..." : "儲存雲端排程與金鑰設定") {
                         saveCloudSettings()
@@ -239,6 +244,12 @@ struct SettingsSheet: View {
         }
         if !imapPasswordInput.trimmingCharacters(in: .whitespaces).isEmpty {
             req.imap_app_password = imapPasswordInput.trimmingCharacters(in: .whitespaces)
+        }
+        if !idCardPasswordInput.trimmingCharacters(in: .whitespaces).isEmpty {
+            req.id_card_password = idCardPasswordInput.trimmingCharacters(in: .whitespaces)
+        }
+        if !dbsPdfPasswordInput.trimmingCharacters(in: .whitespaces).isEmpty {
+            req.dbs_pdf_password = dbsPdfPasswordInput.trimmingCharacters(in: .whitespaces)
         }
         if let sal = Double(monthlySalaryInput), sal > 0 {
             req.monthly_salary = sal

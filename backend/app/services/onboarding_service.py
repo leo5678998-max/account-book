@@ -27,6 +27,13 @@ SETTING_MONTHLY_SALARY = "MONTHLY_SALARY"
 SETTING_SALARY_PAY_DAY = "SALARY_PAY_DAY"
 SETTING_AUTO_SALARY_ENABLED = "AUTO_SALARY_INCOME_ENABLED"
 SETTING_SALARY_ACCOUNT_ID = "SALARY_ACCOUNT_ID"
+SETTING_GEMINI_API_KEY = "GEMINI_API_KEY"
+SETTING_IMAP_EMAIL = "IMAP_EMAIL"
+SETTING_IMAP_APP_PASSWORD = "IMAP_APP_PASSWORD"
+SETTING_IMAP_SERVER = "IMAP_SERVER"
+SETTING_ID_CARD_PASSWORD = "ID_CARD_PASSWORD"
+SETTING_DBS_PDF_PASSWORD = "DBS_PDF_PASSWORD"
+DEFAULT_IMAP_SERVER = "imap.gmail.com"
 
 APP_MODE_EXPENSE_ONLY = "EXPENSE_ONLY"
 APP_MODE_FULL_ASSET = "FULL_ASSET"
@@ -340,11 +347,21 @@ def get_onboarding_state(db: Session, user_id: int) -> OnboardingStateResponse:
     default_acc = ensure_default_ledger_account(db, user_id=user_id)
     methods_raw = get_payment_methods_raw(db, user_id=user_id)
 
+    gemini_val = get_setting(db, SETTING_GEMINI_API_KEY, "", user_id=user_id).strip()
+    imap_email_val = get_setting(db, SETTING_IMAP_EMAIL, "", user_id=user_id).strip()
+    imap_pwd_val = get_setting(db, SETTING_IMAP_APP_PASSWORD, "", user_id=user_id).strip()
+    id_pwd_val = get_setting(db, SETTING_ID_CARD_PASSWORD, "", user_id=user_id).strip()
+    dbs_pwd_val = get_setting(db, SETTING_DBS_PDF_PASSWORD, "", user_id=user_id).strip()
+
     return OnboardingStateResponse(
         onboarding_completed=is_completed,
         app_mode=app_mode,
         default_ledger_account_id=default_acc.id,
         payment_methods=[PaymentMethodItem(**m) for m in methods_raw],
+        has_gemini_api_key=bool(gemini_val),
+        is_imap_configured=bool(imap_email_val and imap_pwd_val),
+        imap_email=imap_email_val or None,
+        has_pdf_password=bool(id_pwd_val or dbs_pwd_val),
     )
 
 
@@ -391,6 +408,21 @@ def complete_onboarding_setup(
             "true" if req.auto_salary_income else "false",
             user_id=user_id,
         )
+
+    # AI 金鑰、Gmail IMAP 16 碼密碼與信用卡 PDF 預設解密密碼（僅於非空白時寫入，避免誤蓋既有設定）
+    if req.gemini_api_key is not None and req.gemini_api_key.strip():
+        save_setting(db, SETTING_GEMINI_API_KEY, req.gemini_api_key.strip(), user_id=user_id)
+    if req.imap_email is not None and req.imap_email.strip():
+        save_setting(db, SETTING_IMAP_EMAIL, req.imap_email.strip(), user_id=user_id)
+    if req.imap_app_password is not None and req.imap_app_password.strip():
+        cleaned_app_pwd = "".join(req.imap_app_password.split())
+        save_setting(db, SETTING_IMAP_APP_PASSWORD, cleaned_app_pwd, user_id=user_id)
+    if req.imap_server is not None and req.imap_server.strip():
+        save_setting(db, SETTING_IMAP_SERVER, req.imap_server.strip(), user_id=user_id)
+    if req.id_card_password is not None and req.id_card_password.strip():
+        save_setting(db, SETTING_ID_CARD_PASSWORD, req.id_card_password.strip(), user_id=user_id)
+    if req.dbs_pdf_password is not None and req.dbs_pdf_password.strip():
+        save_setting(db, SETTING_DBS_PDF_PASSWORD, req.dbs_pdf_password.strip(), user_id=user_id)
 
     if req.payment_methods is not None:
         user_accounts = db.query(Account).filter(Account.user_id == user_id).all()

@@ -602,6 +602,12 @@ class OnboardingCompleteRequest(BaseModel):
     auto_salary_income: Optional[bool] = None
     salary_account_id: Optional[int] = None
     payment_methods: Optional[List[PaymentMethodItem]] = None
+    gemini_api_key: Optional[str] = None
+    imap_email: Optional[str] = None
+    imap_app_password: Optional[str] = None
+    imap_server: Optional[str] = None
+    id_card_password: Optional[str] = None
+    dbs_pdf_password: Optional[str] = None
 
 
 class OnboardingStateResponse(BaseModel):
@@ -609,3 +615,7 @@ class OnboardingStateResponse(BaseModel):
     app_mode: str = "FULL_ASSET"
     default_ledger_account_id: Optional[int] = None
     payment_methods: List[PaymentMethodItem] = []
+    has_gemini_api_key: bool = False
+    is_imap_configured: bool = False
+    imap_email: Optional[str] = None
+    has_pdf_password: bool = False
