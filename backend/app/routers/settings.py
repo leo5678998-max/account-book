@@ -391,7 +391,23 @@ def get_google_auth_url(
 
 
 @router.get("/api/auth/google/callback")
-def google_auth_callback(code: str, state: Optional[str] = None, db: Session = Depends(get_db)):
+def google_auth_callback(
+    code: Optional[str] = None,
+    state: Optional[str] = None,
+    error: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    # 若 state 為原生 iOS Google 登入簽章權杖，自動路由至原生 App Deep Link 回調流程
+    from ..services.auth_service import _get_jwt_secret
+    from ..services.google_auth_service import verify_signed_oauth_state
+    from .auth import complete_ios_google_oauth_callback
+
+    if error or (state and verify_signed_oauth_state(_get_jwt_secret(db), state) is not None):
+        return complete_ios_google_oauth_callback(code=code, state=state, error=error, db=db)
+
+    # [相容保留 / 潛在 Dead Code] 舊版 Gmail OAuth 信箱收信授權回調
+    if not code:
+        return {"status": "error", "message": "缺少授權碼 (code)"}
     gmail = GmailService(db, user_id=1)
     try:
         gmail.handle_auth_callback(code=code)

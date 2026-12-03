@@ -1,5 +1,7 @@
 import os
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from ..core.database import get_db
@@ -9,13 +11,32 @@ from ..schemas import (
     UserLogin,
     UserProfileUpdate,
     UserResponse,
-    TokenResponse
+    TokenResponse,
+    GoogleIdTokenLoginRequest,
+    SecurityModeUpdateRequest,
 )
+from ..services.accounting_service import save_setting
 from ..services.auth_service import (
+    SETTING_STRICT_MULTI_USER_AUTH,
+    _get_jwt_secret,
     hash_password,
     verify_password,
     create_access_token,
-    get_current_user
+    decode_access_token,
+    get_current_user,
+    is_strict_multi_user_auth_enabled,
+)
+from ..services.google_auth_service import (
+    authenticate_or_bind_google_user,
+    build_google_authorize_url,
+    build_ios_deep_link_redirect,
+    create_signed_oauth_state,
+    exchange_google_code_for_profile,
+    get_google_oauth_client_credentials,
+    is_google_login_configured,
+    resolve_public_callback_uri,
+    verify_google_id_token_profile,
+    verify_signed_oauth_state,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
@@ -25,10 +46,13 @@ ALLOW_REGISTRATION = os.getenv("ALLOW_REGISTRATION", "false").lower() in ("true"
 
 
 @router.get("/config")
-def get_auth_config():
-    """取得認證相關公開配置（如是否允許公開註冊）"""
+def get_auth_config(request: Request, db: Session = Depends(get_db)):
+    """取得認證相關公開配置（公開註冊狀態、Google 登入就緒狀態、嚴格多租戶鎖狀態與回調網址）"""
     return {
-        "allow_registration": ALLOW_REGISTRATION
+        "allow_registration": ALLOW_REGISTRATION,
+        "google_login_configured": is_google_login_configured(db),
+        "strict_multi_user_auth": is_strict_multi_user_auth_enabled(db),
+        "google_callback_uri": resolve_public_callback_uri(request),
     }
 
 
@@ -126,3 +150,143 @@ def update_profile(
     db.refresh(current_user)
     return current_user
 
+
+
+def complete_ios_google_oauth_callback(
+    code: Optional[str],
+    state: Optional[str],
+    error: Optional[str],
+    db: Session,
+) -> RedirectResponse:
+    """處理 Google OAuth 2.0 Web 回調並透過 Custom URL Scheme 將 JWT 傳回 iOS 原生 App"""
+    if error:
+        return RedirectResponse(url=build_ios_deep_link_redirect(error=f"Google 授權已取消或失敗 ({error})"))
+    if not code or not state:
+        return RedirectResponse(url=build_ios_deep_link_redirect(error="缺少授權碼或安全狀態參數"))
+
+    secret = _get_jwt_secret(db)
+    state_payload = verify_signed_oauth_state(secret, state)
+    if not state_payload:
+        return RedirectResponse(url=build_ios_deep_link_redirect(error="授權請求已逾時或簽章驗證失敗，請重新發起登入"))
+
+    client_id, client_secret = get_google_oauth_client_credentials(db)
+    if not client_id or not client_secret:
+        return RedirectResponse(url=build_ios_deep_link_redirect(error="伺服器尚未設定 Google Client ID 與 Secret"))
+
+    try:
+        profile = exchange_google_code_for_profile(
+            code=code,
+            client_id=client_id,
+            client_secret=client_secret,
+            redirect_uri=str(state_payload.get("redirect_uri") or ""),
+        )
+        bind_uid = state_payload.get("bind_uid")
+        _, jwt_token, is_new = authenticate_or_bind_google_user(
+            db=db,
+            google_profile=profile,
+            bind_user_id=int(bind_uid) if bind_uid is not None else None,
+        )
+        return RedirectResponse(url=build_ios_deep_link_redirect(token=jwt_token, is_new_user=is_new))
+    except HTTPException as http_err:
+        return RedirectResponse(url=build_ios_deep_link_redirect(error=str(http_err.detail)))
+    except Exception as err:
+        return RedirectResponse(url=build_ios_deep_link_redirect(error=str(err)))
+
+
+@router.get("/google/login/start")
+def start_google_login(
+    request: Request,
+    bind_token: Optional[str] = None,
+    bind_current: bool = False,
+    db: Session = Depends(get_db),
+):
+    """啟動 iOS ASWebAuthenticationSession 專用 Google 帳號登入流程"""
+    client_id, client_secret = get_google_oauth_client_credentials(db)
+    if not client_id or not client_secret:
+        return RedirectResponse(
+            url=build_ios_deep_link_redirect(error="尚未於系統設定填寫 Google OAuth Client ID 與 Client Secret")
+        )
+
+    bind_user_id: Optional[int] = None
+    if bind_token:
+        decoded = decode_access_token(db, bind_token)
+        if decoded and "sub" in decoded:
+            bind_user_id = int(decoded["sub"])
+    elif bind_current and not is_strict_multi_user_auth_enabled(db):
+        bind_user_id = 1
+
+    redirect_uri = resolve_public_callback_uri(request)
+    secret = _get_jwt_secret(db)
+    state_token = create_signed_oauth_state(
+        secret=secret,
+        redirect_uri=redirect_uri,
+        bind_user_id=bind_user_id,
+    )
+    google_url = build_google_authorize_url(
+        client_id=client_id,
+        redirect_uri=redirect_uri,
+        state_token=state_token,
+    )
+    return RedirectResponse(url=google_url)
+
+
+@router.get("/google/login/callback")
+def google_login_callback(
+    code: Optional[str] = None,
+    state: Optional[str] = None,
+    error: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
+    """Google OAuth 登入回調端點"""
+    return complete_ios_google_oauth_callback(code=code, state=state, error=error, db=db)
+
+
+@router.post("/google/id-token", response_model=TokenResponse)
+def login_with_google_id_token(
+    req: GoogleIdTokenLoginRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """使用經驗證之 Google ID Token 直接登入或綁定帳號"""
+    client_id, _ = get_google_oauth_client_credentials(db)
+    try:
+        profile = verify_google_id_token_profile(req.id_token, expected_client_id=client_id)
+    except ValueError as err:
+        raise HTTPException(status_code=401, detail=str(err))
+
+    bind_uid: Optional[int] = None
+    if req.bind_current:
+        current = get_current_user(request, db)
+        bind_uid = current.id
+
+    user, jwt_token, _ = authenticate_or_bind_google_user(
+        db=db,
+        google_profile=profile,
+        bind_user_id=bind_uid,
+    )
+    return TokenResponse(
+        access_token=jwt_token,
+        user=UserResponse.from_orm(user),
+    )
+
+
+@router.post("/security-mode")
+def update_security_mode(
+    req: SecurityModeUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """切換多租戶強制登入隱私鎖（僅允許主管理員 User ID = 1 修改）"""
+    if current_user.id != 1:
+        raise HTTPException(status_code=403, detail="僅系統主管理員可變更伺服器隱私鎖模式")
+    save_setting(
+        db,
+        SETTING_STRICT_MULTI_USER_AUTH,
+        "true" if req.strict_multi_user_auth else "false",
+        user_id=1,
+    )
+    db.commit()
+    return {
+        "status": "success",
+        "strict_multi_user_auth": req.strict_multi_user_auth,
+    }

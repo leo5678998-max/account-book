@@ -53,6 +53,9 @@ final class AppStore: ObservableObject {
     }
 
     @Published var shouldPresentOnboarding: Bool = false
+    @Published var requiresAuthentication: Bool = false
+    @Published var isSigningInWithGoogle: Bool = false
+    @Published var authConfig: AuthConfigResponse?
     @Published var paymentMethods: [PaymentMethodItem] = []
 
     @Published var advisorMessages: [AdvisorHistoryMessage] = []
@@ -234,6 +237,10 @@ final class AppStore: ObservableObject {
 
         await flushOfflineQueueIfNeeded()
 
+        if let cfg: AuthConfigResponse = try? await APIClient.shared.request("/api/auth/config") {
+            self.authConfig = cfg
+        }
+
         do {
             async let accTask: [Account] = APIClient.shared.request("/api/accounts")
             async let txTask: [Transaction] = APIClient.shared.request("/api/transactions")
@@ -247,6 +254,7 @@ final class AppStore: ObservableObject {
             self.bills = fetchedBills
             self.recurringSummary = fetchedRecurring
             self.isOnline = true
+            self.requiresAuthentication = false
             self.lastSyncedText = "雲端已同步 \(Formatters.displayDateTime(Formatters.toAPIDateTime(Date())))"
 
             // Optional secondary endpoints (non-blocking if individual module empty)
@@ -288,6 +296,16 @@ final class AppStore: ObservableObject {
             persistCache()
             if !silent {
                 showBanner("已與 Fly.io 雲端同步最新帳本")
+            }
+        } catch let apiErr as APIError {
+            if case .httpError(let statusCode, _) = apiErr, statusCode == 401 {
+                self.isOnline = true
+                self.requiresAuthentication = true
+            } else {
+                self.isOnline = false
+                if !silent {
+                    showBanner("目前處於離線快取模式：\(apiErr.localizedDescription)", isError: true)
+                }
             }
         } catch {
             self.isOnline = false
@@ -741,6 +759,58 @@ final class AppStore: ObservableObject {
             showBanner("已刪除帳單")
         } catch {
             showBanner("刪除帳單失敗：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    // MARK: - Phase 3: Google Sign-In & Multi-Tenant Security
+
+    func signInWithGoogle(bindCurrentLedger: Bool = false) async {
+        isSigningInWithGoogle = true
+        defer { isSigningInWithGoogle = false }
+
+        do {
+            let currentToken = APIClient.shared.accessToken
+            let res = try await GoogleWebAuthCoordinator.shared.authenticate(
+                baseURL: APIClient.shared.baseURLString,
+                bindToken: bindCurrentLedger ? currentToken : nil,
+                bindCurrent: bindCurrentLedger
+            )
+            UserDefaults.standard.set(res.token, forKey: AppConstants.StorageKeys.accessToken)
+            self.requiresAuthentication = false
+            await refreshAll(silent: true)
+            if res.isNewUser {
+                self.shouldPresentOnboarding = true
+                showBanner("已建立專屬 Google 獨立帳本！")
+            } else {
+                showBanner("Google 帳號登入／綁定成功！")
+            }
+        } catch GoogleAuthError.cancelled {
+            // User cancelled system auth sheet
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    func signOutToAuthGate() {
+        UserDefaults.standard.removeObject(forKey: AppConstants.StorageKeys.accessToken)
+        self.currentUser = nil
+        self.accounts = []
+        self.transactions = []
+        self.bills = []
+        self.requiresAuthentication = true
+    }
+
+    func updateStrictSecurityMode(_ enabled: Bool) async {
+        do {
+            let _: GenericActionResponse = try await APIClient.shared.requestWithBody(
+                "/api/auth/security-mode",
+                method: "POST",
+                body: SecurityModeUpdateRequest(strict_multi_user_auth: enabled)
+            )
+            await refreshAll(silent: true)
+            showBanner(enabled ? "已開啟多使用者隱私鎖（新裝置須先登入）" : "已關閉多使用者隱私鎖")
+        } catch {
+            showBanner("變更隱私鎖失敗：\(error.localizedDescription)", isError: true)
         }
     }
 }

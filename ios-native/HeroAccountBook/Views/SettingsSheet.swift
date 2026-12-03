@@ -19,6 +19,8 @@ struct SettingsSheet: View {
     @State private var imapPasswordInput = ""
     @State private var idCardPasswordInput = ""
     @State private var dbsPdfPasswordInput = ""
+    @State private var googleClientIdInput = ""
+    @State private var googleClientSecretInput = ""
     @State private var monthlySalaryInput = ""
     @State private var autoDebitBills = false
     @State private var autoSalaryIncome = false
@@ -121,30 +123,94 @@ struct SettingsSheet: View {
                     Text("iOS 捷徑自動化 Webhook")
                 }
 
-                Section("帳本使用者登入 / 切換") {
+                Section {
                     if let user = store.currentUser {
-                        HStack {
+                        VStack(alignment: .leading, spacing: 4) {
                             Label("目前帳本：\(user.effectiveName) (@\(user.username))", systemImage: "person.crop.circle.badge.checkmark")
-                                .font(.subheadline)
-                            Spacer()
+                                .font(.subheadline.weight(.semibold))
+                            if let email = user.email, !email.isEmpty {
+                                Text("✅ 已綁定 Google 信箱：\(email)")
+                                    .font(.caption)
+                                    .foregroundColor(.green)
+                            }
                         }
                     }
 
-                    TextField("帳號 (Username)", text: $usernameInput)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField("密碼 (Password)", text: $passwordInput)
+                    Button {
+                        Task { await store.signInWithGoogle(bindCurrentLedger: true) }
+                    } label: {
+                        HStack {
+                            Image(systemName: "envelope.badge.person.crop.fill")
+                            Text(store.currentUser?.isGoogleLinked == true ? "切換或重新連結 Google 帳號" : "使用 Google 帳號登入並綁定此帳本")
+                                .fontWeight(.bold)
+                        }
+                    }
+                    .disabled(store.isSigningInWithGoogle)
 
-                    if let err = authErrorText {
-                        Text(err)
+                    if (store.currentUser?.id ?? 1) == 1 {
+                        Toggle(
+                            "多使用者隱私鎖（新裝置須先登入）",
+                            isOn: Binding(
+                                get: { store.authConfig?.strict_multi_user_auth ?? false },
+                                set: { enabled in
+                                    Task { await store.updateStrictSecurityMode(enabled) }
+                                }
+                            )
+                        )
+                    }
+
+                    DisclosureGroup("帳號密碼登入 / Google OAuth 憑證進階設定") {
+                        TextField("帳號 (Username)", text: $usernameInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("密碼 (Password)", text: $passwordInput)
+
+                        if let err = authErrorText {
+                            Text(err)
+                                .font(.caption)
+                                .foregroundColor(.red)
+                        }
+
+                        Button(isLoggingIn ? "登入驗證中..." : "以帳號密碼切換帳本") {
+                            performLogin()
+                        }
+                        .disabled(isLoggingIn || usernameInput.isEmpty || passwordInput.isEmpty)
+
+                        Divider()
+
+                        TextField("Google OAuth Client ID（留空維持不變）", text: $googleClientIdInput)
                             .font(.caption)
-                            .foregroundColor(.red)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("Google OAuth Client Secret（留空維持不變）", text: $googleClientSecretInput)
+                            .font(.caption)
+
+                        HStack {
+                            Text("Google Redirect URI")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Button("複製回調網址") {
+                                let cb = store.authConfig?.google_callback_uri ?? "\(APIClient.shared.baseURLString)/api/auth/google/callback"
+                                UIPasteboard.general.string = cb
+                                store.showBanner("已複製 Google Redirect URI，請貼入 Google Cloud Console")
+                            }
+                            .font(.caption.weight(.bold))
+                        }
                     }
 
-                    Button(isLoggingIn ? "登入驗證中..." : "登入切換帳本") {
-                        performLogin()
+                    Button(role: .destructive) {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                            store.signOutToAuthGate()
+                        }
+                    } label: {
+                        Label("登出目前帳號 / 切換其他使用者", systemImage: "rectangle.portrait.and.arrow.right")
                     }
-                    .disabled(isLoggingIn || usernameInput.isEmpty || passwordInput.isEmpty)
+                } header: {
+                    Text("Google 帳號登入與多租戶安全")
+                } footer: {
+                    Text("若您的 Google Cloud OAuth 尚未加入雲端網址，請點上方「複製回調網址」加入 Google Cloud Console 的「已授權的重新導向 URI」。")
                 }
 
                 Section("雲端自動化與 AI 金鑰配置") {
@@ -236,6 +302,12 @@ struct SettingsSheet: View {
     private func saveCloudSettings() {
         isSavingSettings = true
         var req = SettingsUpdateRequest()
+        if !googleClientIdInput.trimmingCharacters(in: .whitespaces).isEmpty {
+            req.google_client_id = googleClientIdInput.trimmingCharacters(in: .whitespaces)
+        }
+        if !googleClientSecretInput.trimmingCharacters(in: .whitespaces).isEmpty {
+            req.google_client_secret = googleClientSecretInput.trimmingCharacters(in: .whitespaces)
+        }
         if !geminiKeyInput.trimmingCharacters(in: .whitespaces).isEmpty {
             req.gemini_api_key = geminiKeyInput.trimmingCharacters(in: .whitespaces)
         }

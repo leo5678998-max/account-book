@@ -3,7 +3,8 @@ import SwiftUI
 enum AppConstants {
     static let defaultServerURL = "https://hero-account-book-leo.fly.dev"
     static let appDisplayName = "英雄記帳"
-    static let appVersion = "3.3.0 Native"
+    static let appVersion = "3.4.0 Native"
+    static let oauthCallbackScheme = "heroaccountbook"
 
     enum StorageKeys {
         static let serverURL = "hero.serverURL"

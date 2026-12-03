@@ -11,7 +11,14 @@ class User(Base):
     username = Column(String(50), unique=True, index=True, nullable=False)
     password_hash = Column(String(255), nullable=False)
     display_name = Column(String(100), nullable=True)
+    email = Column(String(255), unique=True, index=True, nullable=True)
+    google_sub = Column(String(255), unique=True, index=True, nullable=True)
+    avatar_url = Column(String(512), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+    @property
+    def google_linked(self) -> bool:
+        return bool(self.google_sub or self.email)
 
 
 class Account(Base):

@@ -22,10 +22,22 @@ class UserResponse(BaseModel):
     id: int
     username: str
     display_name: Optional[str] = None
+    email: Optional[str] = None
+    google_linked: bool = False
+    avatar_url: Optional[str] = None
     created_at: datetime
 
     class Config:
         from_attributes = True
+
+
+class GoogleIdTokenLoginRequest(BaseModel):
+    id_token: str
+    bind_current: bool = False
+
+
+class SecurityModeUpdateRequest(BaseModel):
+    strict_multi_user_auth: bool
 
 class TokenResponse(BaseModel):
     access_token: str

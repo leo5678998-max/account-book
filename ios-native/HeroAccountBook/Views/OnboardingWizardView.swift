@@ -152,6 +152,44 @@ struct OnboardingWizardView: View {
                 }
             }
 
+            // Google 帳號快速登入 / 綁定卡片
+            HStack(spacing: 12) {
+                Image(systemName: store.currentUser?.isGoogleLinked == true ? "checkmark.seal.fill" : "envelope.badge.person.crop.fill")
+                    .font(.title3)
+                    .foregroundColor(store.currentUser?.isGoogleLinked == true ? .green : store.palette.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    if let email = store.currentUser?.email, !email.isEmpty {
+                        Text("已連結 Google 帳號")
+                            .font(.subheadline.weight(.bold))
+                        Text(email)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    } else {
+                        Text("連結 Google Mail 帳號（選填）")
+                            .font(.subheadline.weight(.bold))
+                        Text("一鍵綁定目前帳本或切換其他獨立 Google 帳本")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                Spacer()
+                Button {
+                    Task { await store.signInWithGoogle(bindCurrentLedger: true) }
+                } label: {
+                    Text(store.currentUser?.isGoogleLinked == true ? "切換" : "Google 綁定")
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Color.white)
+                        .foregroundColor(.black)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(14)
+            .background(store.palette.cardBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+
             ForEach(AppConstants.AppUsageMode.allCases) { mode in
                 let isSelected = selectedMode == mode
                 Button {

@@ -236,6 +236,8 @@ struct SettingsStatus: Codable, Equatable {
     var is_google_connected: Bool = false
     var is_imap_configured: Bool = false
     var has_pdf_password: Bool = false
+    var google_client_id_configured: Bool? = false
+    var google_client_id: String?
     var has_gemini_api_key: Bool = false
     var default_debit_account_name: String?
     var auto_debit_bills: Bool = false
@@ -257,6 +259,8 @@ struct SettingsStatus: Codable, Equatable {
 }
 
 struct SettingsUpdateRequest: Codable {
+    var google_client_id: String?
+    var google_client_secret: String?
     var gemini_api_key: String?
     var imap_email: String?
     var imap_app_password: String?

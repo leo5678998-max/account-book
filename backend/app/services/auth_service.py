@@ -99,6 +99,24 @@ def decode_access_token(db: Session, token: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+SETTING_STRICT_MULTI_USER_AUTH = "STRICT_MULTI_USER_AUTH"
+GLOBAL_JWT_SECRET_KEY = "SYSTEM_JWT_SECRET"
+TRUTHY_AUTH_VALUES = ("true", "1", "yes")
+
+
+def is_strict_multi_user_auth_enabled(db: Session) -> bool:
+    """檢查是否啟用多租戶強制登入防護（開啟後未帶有效 JWT 將嚴格回傳 401，不再自動回退主帳號）"""
+    env_val = os.getenv(SETTING_STRICT_MULTI_USER_AUTH, "").strip().lower()
+    if env_val in TRUTHY_AUTH_VALUES:
+        return True
+    scoped_item = db.query(SystemSetting).filter(
+        SystemSetting.key == f"u1:{SETTING_STRICT_MULTI_USER_AUTH}"
+    ).first()
+    if scoped_item and scoped_item.value:
+        return scoped_item.value.strip().lower() in TRUTHY_AUTH_VALUES
+    return False
+
+
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     """FastAPI 依賴注入：解析 Authorization Bearer Token 並回傳當前登入使用者"""
     auth_header = request.headers.get("Authorization", "")
@@ -108,8 +126,12 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     elif request.query_params.get("token"):
         token = request.query_params.get("token")
 
-    # 個人自架環境與手機 PWA / 原生 App 容錯：若未傳 Token 或使用預設 Token，自動回退至主帳號 (User ID 1)
+    strict_mode = is_strict_multi_user_auth_enabled(db)
+
+    # 個人自架環境與手機原生 App 容錯：僅在未開啟「多租戶強制登入鎖」時，允許無 Token 自動回退主帳號 (User ID 1)
     if not token or token in ("ios-local-first-token", "null", "undefined", ""):
+        if strict_mode:
+            raise HTTPException(status_code=401, detail="此伺服器已啟用多使用者隱私鎖，請先使用 Google 或帳號密碼登入")
         primary_user = db.query(User).filter(User.id == 1).first() or db.query(User).first()
         if primary_user:
             return primary_user
@@ -117,6 +139,8 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
 
     payload = decode_access_token(db, token)
     if not payload or "sub" not in payload:
+        if strict_mode:
+            raise HTTPException(status_code=401, detail="登入憑證無效或已過期，請重新登入")
         primary_user = db.query(User).filter(User.id == 1).first() or db.query(User).first()
         if primary_user:
             return primary_user
@@ -125,6 +149,8 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     user_id = int(payload["sub"])
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
+        if strict_mode:
+            raise HTTPException(status_code=401, detail="使用者帳號不存在，請重新登入")
         primary_user = db.query(User).filter(User.id == 1).first() or db.query(User).first()
         if primary_user:
             return primary_user
@@ -153,6 +179,22 @@ def run_schema_migrations(engine) -> None:
     Base.metadata.create_all(bind=engine)
 
     with engine.begin() as conn:
+        # 升級 users 資料表以支援 Google Mail OAuth 綁定與多租戶登入
+        try:
+            user_rows = conn.execute(text("PRAGMA table_info(users)")).fetchall()
+            if user_rows:
+                user_cols = [r[1] for r in user_rows]
+                if "email" not in user_cols:
+                    conn.execute(text("ALTER TABLE users ADD COLUMN email VARCHAR(255) NULL"))
+                if "google_sub" not in user_cols:
+                    conn.execute(text("ALTER TABLE users ADD COLUMN google_sub VARCHAR(255) NULL"))
+                if "avatar_url" not in user_cols:
+                    conn.execute(text("ALTER TABLE users ADD COLUMN avatar_url VARCHAR(512) NULL"))
+                conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email_unique ON users (email) WHERE email IS NOT NULL"))
+                conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub_unique ON users (google_sub) WHERE google_sub IS NOT NULL"))
+        except Exception as e:
+            print(f"[Migration] 升級 users 表欄位時發生警告: {e}")
+
         for table in tables_need_user_id:
             try:
                 rows = conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
@@ -199,6 +241,24 @@ def run_schema_migrations(engine) -> None:
                         conn.execute(text("ALTER TABLE bills ADD COLUMN statement_start_date DATE NULL"))
                     if "statement_items_json" not in col_names:
                         conn.execute(text("ALTER TABLE bills ADD COLUMN statement_items_json TEXT NULL"))
+
+                if table == "system_settings":
+                    # 將早期單租戶未加 u1: 前綴之舊設定補齊 u1: 命名空間，確保多使用者儲存同名設定時絕不發生唯一鍵衝突
+                    legacy_settings = conn.execute(
+                        text("SELECT key, value, description, user_id FROM system_settings WHERE key NOT LIKE 'u%:%' AND key != 'SYSTEM_JWT_SECRET'")
+                    ).fetchall()
+                    for s_key, s_val, s_desc, s_uid in legacy_settings:
+                        uid_val = s_uid or 1
+                        scoped = f"u{uid_val}:{s_key}"
+                        exists_scoped = conn.execute(
+                            text("SELECT 1 FROM system_settings WHERE key = :k"),
+                            {"k": scoped}
+                        ).fetchone()
+                        if not exists_scoped:
+                            conn.execute(
+                                text("INSERT INTO system_settings (user_id, key, value, description) VALUES (:u, :k, :v, :d)"),
+                                {"u": uid_val, "k": scoped, "v": s_val, "d": s_desc}
+                            )
             except Exception as e:
                 print(f"[Migration] 檢查資料表 {table} 時發生警告: {e}")
 

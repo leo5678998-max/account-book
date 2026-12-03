@@ -165,6 +165,10 @@ struct RootView: View {
             OnboardingWizardView()
                 .environmentObject(store)
         }
+        .fullScreenCover(isPresented: $store.requiresAuthentication) {
+            AuthGateView()
+                .environmentObject(store)
+        }
         .onChange(of: store.appMode) { newMode in
             if newMode == .expenseOnly && selectedTab == .assets {
                 selectedTab = .dashboard
