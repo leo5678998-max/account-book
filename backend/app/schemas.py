@@ -24,6 +24,7 @@ class UserResponse(BaseModel):
     display_name: Optional[str] = None
     email: Optional[str] = None
     google_linked: bool = False
+    is_guest: bool = False
     avatar_url: Optional[str] = None
     created_at: datetime
 

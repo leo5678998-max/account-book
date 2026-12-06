@@ -13,6 +13,7 @@ struct UserProfile: Codable, Equatable {
     let display_name: String?
     let email: String?
     let google_linked: Bool?
+    let is_guest: Bool?
     let avatar_url: String?
     let created_at: String?
 
@@ -26,10 +27,15 @@ struct UserProfile: Codable, Equatable {
     var isGoogleLinked: Bool {
         google_linked == true || (email != nil && !(email ?? "").isEmpty)
     }
+
+    var isGuestAccount: Bool {
+        is_guest == true && !isGoogleLinked
+    }
 }
 
 struct AuthConfigResponse: Codable, Equatable {
     let allow_registration: Bool
+    let allow_guest_login: Bool?
     let google_login_configured: Bool?
     let strict_multi_user_auth: Bool?
     let google_callback_uri: String?

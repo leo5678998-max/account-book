@@ -203,6 +203,77 @@ class TestPhase3MultiTenantAndGoogleCallbackIntegration(unittest.TestCase):
         self.assertEqual(r_leo_accs.status_code, 200)
         self.assertEqual(r_leo_accs.json()[0]["balance"], 88000.0)
 
+    @patch("app.routers.auth.exchange_google_code_for_profile")
+    def test_guest_isolated_account_and_upgrade_to_gmail(self, mock_exchange):
+        import urllib.parse
+
+        # 1. Guest 一鍵體驗登入：建立隔離帳本 (is_guest=True)，看不到主帳號任何交易
+        r_guest = self.client.post("/api/auth/guest")
+        self.assertEqual(r_guest.status_code, 200)
+        guest_data = r_guest.json()
+        guest_jwt = guest_data["access_token"]
+        guest_user = guest_data["user"]
+        self.assertTrue(guest_user["is_guest"])
+        self.assertTrue(guest_user["username"].startswith("guest_"))
+        guest_id = guest_user["id"]
+        self.assertNotEqual(guest_id, 1)
+
+        guest_headers = {"Authorization": f"Bearer {guest_jwt}"}
+        r_guest_accs = self.client.get("/api/accounts", headers=guest_headers)
+        self.assertEqual(r_guest_accs.status_code, 200)
+        self.assertEqual(len(r_guest_accs.json()), 1)
+        guest_acc_id = r_guest_accs.json()[0]["id"]
+
+        r_guest_txs = self.client.get("/api/transactions", headers=guest_headers)
+        self.assertEqual(len(r_guest_txs.json()), 0)
+
+        # 2. Guest 在體驗期間新增一筆消費 NT$ 320
+        r_tx = self.client.post(
+            "/api/transactions",
+            json={
+                "amount": 320,
+                "tx_type": "EXPENSE",
+                "account_id": guest_acc_id,
+                "category": "飲食",
+                "description": "訪客測試咖啡",
+            },
+            headers=guest_headers,
+        )
+        self.assertEqual(r_tx.status_code, 200)
+
+        # 3. Guest 點擊「綁定 Google 帳號轉正」-> 資料 100% 保留並轉為正式 Gmail 帳號 (is_guest=False)
+        r_bind_start = self.client.get(
+            f"/api/auth/google/login/start?bind_token={guest_jwt}",
+            follow_redirects=False,
+        )
+        state_bind = urllib.parse.parse_qs(urllib.parse.urlparse(r_bind_start.headers["location"]).query)["state"][0]
+        mock_exchange.return_value = {
+            "sub": "google_sub_upgraded_guest",
+            "email": "guest_upgraded@gmail.com",
+            "name": "Upgraded Guest",
+            "picture": "https://example.com/u.png",
+        }
+        r_cb = self.client.get(
+            f"/api/auth/google/callback?code=fake_upgrade&state={state_bind}",
+            follow_redirects=False,
+        )
+        cb_qs = urllib.parse.parse_qs(urllib.parse.urlparse(r_cb.headers["location"]).query)
+        upgraded_jwt = cb_qs["token"][0]
+
+        r_me = self.client.get("/api/auth/me", headers={"Authorization": f"Bearer {upgraded_jwt}"})
+        self.assertEqual(r_me.status_code, 200)
+        me_json = r_me.json()
+        self.assertEqual(me_json["id"], guest_id)
+        self.assertFalse(me_json["is_guest"])
+        self.assertTrue(me_json["google_linked"])
+        self.assertEqual(me_json["email"], "guest_upgraded@gmail.com")
+        self.assertEqual(me_json["display_name"], "Upgraded Guest")
+
+        # 確認轉正後的交易紀錄依然完整保留
+        r_after_txs = self.client.get("/api/transactions", headers={"Authorization": f"Bearer {upgraded_jwt}"})
+        self.assertEqual(len(r_after_txs.json()), 1)
+        self.assertEqual(r_after_txs.json()[0]["description"], "訪客測試咖啡")
+
 
 if __name__ == "__main__":
     unittest.main()

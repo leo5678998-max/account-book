@@ -19,6 +19,7 @@ from ..services.accounting_service import save_setting
 from ..services.auth_service import (
     SETTING_STRICT_MULTI_USER_AUTH,
     _get_jwt_secret,
+    create_guest_user_session,
     hash_password,
     verify_password,
     create_access_token,
@@ -43,17 +44,32 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 # 是否開放外網使用者公開註冊帳號 (預設關閉以提升資安防護；需要註冊時可在環境變數指定 ALLOW_REGISTRATION=true)
 ALLOW_REGISTRATION = os.getenv("ALLOW_REGISTRATION", "false").lower() in ("true", "1")
+# 是否開放建立隔離之雲端臨時 Guest 訪客體驗帳號
+ALLOW_GUEST_LOGIN = os.getenv("ALLOW_GUEST_LOGIN", "true").lower() in ("true", "1", "yes")
 
 
 @router.get("/config")
 def get_auth_config(request: Request, db: Session = Depends(get_db)):
-    """取得認證相關公開配置（公開註冊狀態、Google 登入就緒狀態、嚴格多租戶鎖狀態與回調網址）"""
+    """取得認證相關公開配置（公開註冊、訪客體驗、Google 登入就緒狀態與回調網址）"""
     return {
         "allow_registration": ALLOW_REGISTRATION,
+        "allow_guest_login": ALLOW_GUEST_LOGIN,
         "google_login_configured": is_google_login_configured(db),
         "strict_multi_user_auth": is_strict_multi_user_auth_enabled(db),
         "google_callback_uri": resolve_public_callback_uri(request),
     }
+
+
+@router.post("/guest", response_model=TokenResponse)
+def login_as_guest(db: Session = Depends(get_db)):
+    """建立獨立隔離的雲端 Guest 訪客帳本並核發 JWT（日後可透過 Google 綁定直接升級為正式帳號）"""
+    if not ALLOW_GUEST_LOGIN:
+        raise HTTPException(status_code=403, detail="目前系統已關閉 Guest 訪客模式，請使用 Google 帳號登入")
+    guest_user, token = create_guest_user_session(db)
+    return TokenResponse(
+        access_token=token,
+        user=UserResponse.from_orm(guest_user),
+    )
 
 
 @router.post("/register", response_model=TokenResponse)

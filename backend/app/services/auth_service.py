@@ -11,7 +11,52 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ..core.database import get_db, SessionLocal, Base
-from ..models import User, SystemSetting
+from ..models import User, Account, SystemSetting
+
+GUEST_USERNAME_PREFIX = "guest_"
+DEFAULT_GUEST_DISPLAY_NAME = "訪客體驗帳本"
+DEFAULT_GUEST_LEDGER_NAME = "日常支出總帳"
+DEFAULT_GUEST_ACCOUNT_TYPE = "SAVINGS"
+
+
+def generate_guest_username(existing_usernames: list[str]) -> str:
+    """純商業邏輯：產生不重複的雲端訪客帳號名稱 (guest_xxxxxxxx)"""
+    taken = {str(u).strip().lower() for u in existing_usernames if u}
+    for _ in range(50):
+        candidate = f"{GUEST_USERNAME_PREFIX}{secrets.token_hex(4)}"
+        if candidate not in taken:
+            return candidate
+    return f"{GUEST_USERNAME_PREFIX}{int(time.time())}"
+
+
+def create_guest_user_session(db: Session) -> tuple[User, str]:
+    """建立獨立隔離的雲端臨時 Guest 使用者與預設帳本帳戶，並簽發 30 天 JWT"""
+    existing_names = [u.username for u in db.query(User.username).all()]
+    guest_username = generate_guest_username(existing_names)
+
+    guest_user = User(
+        username=guest_username,
+        password_hash=hash_password(secrets.token_urlsafe(24)),
+        display_name=DEFAULT_GUEST_DISPLAY_NAME,
+        is_guest=True,
+    )
+    db.add(guest_user)
+    db.commit()
+    db.refresh(guest_user)
+
+    default_acc = Account(
+        user_id=guest_user.id,
+        name=DEFAULT_GUEST_LEDGER_NAME,
+        account_type=DEFAULT_GUEST_ACCOUNT_TYPE,
+        balance=0.0,
+        currency="TWD",
+        is_dbs_default_debit=True,
+    )
+    db.add(default_acc)
+    db.commit()
+
+    token = create_access_token(db, guest_user.id, guest_user.username)
+    return guest_user, token
 
 
 def hash_password(password: str) -> str:
@@ -190,6 +235,8 @@ def run_schema_migrations(engine) -> None:
                     conn.execute(text("ALTER TABLE users ADD COLUMN google_sub VARCHAR(255) NULL"))
                 if "avatar_url" not in user_cols:
                     conn.execute(text("ALTER TABLE users ADD COLUMN avatar_url VARCHAR(512) NULL"))
+                if "is_guest" not in user_cols:
+                    conn.execute(text("ALTER TABLE users ADD COLUMN is_guest BOOLEAN DEFAULT 0"))
                 conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email_unique ON users (email) WHERE email IS NOT NULL"))
                 conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub_unique ON users (google_sub) WHERE google_sub IS NOT NULL"))
         except Exception as e:

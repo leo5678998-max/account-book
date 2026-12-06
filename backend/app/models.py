@@ -14,6 +14,7 @@ class User(Base):
     email = Column(String(255), unique=True, index=True, nullable=True)
     google_sub = Column(String(255), unique=True, index=True, nullable=True)
     avatar_url = Column(String(512), nullable=True)
+    is_guest = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     @property

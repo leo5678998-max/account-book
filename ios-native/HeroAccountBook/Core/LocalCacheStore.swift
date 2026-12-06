@@ -44,4 +44,8 @@ final class LocalCacheStore {
             // Silently ignore local disk write race errors
         }
     }
+
+    func clear() {
+        try? FileManager.default.removeItem(at: fileURL)
+    }
 }

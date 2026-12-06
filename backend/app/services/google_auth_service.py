@@ -45,6 +45,7 @@ ACTION_REJECT = "REJECT"
 MAX_USERNAME_LENGTH = 50
 DEFAULT_NEW_ACCOUNT_NAME = "日常支出總帳"
 DEFAULT_ACCOUNT_TYPE = "SAVINGS"
+UPGRADEABLE_DISPLAY_NAMES = ("預設管理員", "訪客體驗帳本", "Guest 訪客")
 
 
 # ==============================================================================
@@ -165,20 +166,19 @@ def decide_google_user_resolution(
         if u_email == norm_email or u_name == norm_email:
             return {"action": ACTION_BIND_EXISTING, "target_user_id": int(u["id"])}
 
-    # 3. 明確指定綁定帳號 (bind_user_id)
+    # 3. 若主帳號 (id=1) 尚未綁定 Google 且其設定之 IMAP 信箱與此 Gmail 一致，優先保護主帳號直接綁定認領
+    owner = next((u for u in existing_users if int(u["id"]) == 1), None)
+    norm_owner_imap = (owner_imap_email or "").strip().lower()
+    if owner and not owner.get("google_sub") and not owner.get("email") and norm_owner_imap and norm_owner_imap == norm_email:
+        return {"action": ACTION_BIND_EXISTING, "target_user_id": 1}
+
+    # 4. 明確指定綁定帳號 (bind_user_id，例如 Guest 訪客一鍵綁定 Gmail 轉正升級)
     if bind_user_id is not None:
         target = next((u for u in existing_users if int(u["id"]) == int(bind_user_id)), None)
         if target:
             existing_sub = str(target.get("google_sub") or "").strip()
             if not existing_sub or existing_sub == norm_sub:
                 return {"action": ACTION_BIND_EXISTING, "target_user_id": int(target["id"])}
-
-    # 4. 智慧比對主帳號 (User ID = 1) 的既有 IMAP 信箱，保障擁有者首次用 Google 登入時 100% 保留原有帳本
-    owner = next((u for u in existing_users if int(u["id"]) == 1), None)
-    if owner and not owner.get("google_sub") and not owner.get("email"):
-        norm_owner_imap = (owner_imap_email or "").strip().lower()
-        if norm_owner_imap and norm_owner_imap == norm_email:
-            return {"action": ACTION_BIND_EXISTING, "target_user_id": 1}
 
     # 5. 建立全新獨立使用者帳本
     if allow_new_user:
@@ -351,10 +351,14 @@ def authenticate_or_bind_google_user(
             user.google_sub = google_profile["sub"]
         if google_profile.get("email"):
             user.email = google_profile["email"]
+            if not get_setting(db, SETTING_IMAP_EMAIL, "", user_id=user.id):
+                save_setting(db, SETTING_IMAP_EMAIL, google_profile["email"], user_id=user.id)
         if google_profile.get("picture"):
             user.avatar_url = google_profile["picture"]
-        if google_profile.get("name") and (not user.display_name or user.display_name == "預設管理員"):
+        if google_profile.get("name") and (not user.display_name or user.display_name in UPGRADEABLE_DISPLAY_NAMES):
             user.display_name = google_profile["name"]
+        if getattr(user, "is_guest", False):
+            user.is_guest = False
         db.commit()
         db.refresh(user)
     else:

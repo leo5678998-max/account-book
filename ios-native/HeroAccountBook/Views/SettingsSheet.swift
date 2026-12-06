@@ -126,12 +126,16 @@ struct SettingsSheet: View {
                 Section {
                     if let user = store.currentUser {
                         VStack(alignment: .leading, spacing: 4) {
-                            Label("目前帳本：\(user.effectiveName) (@\(user.username))", systemImage: "person.crop.circle.badge.checkmark")
+                            Label("目前帳本：\(user.effectiveName) (@\(user.username))", systemImage: user.isGuestAccount ? "person.fill.questionmark" : "person.crop.circle.badge.checkmark")
                                 .font(.subheadline.weight(.semibold))
                             if let email = user.email, !email.isEmpty {
                                 Text("✅ 已綁定 Google 信箱：\(email)")
                                     .font(.caption)
                                     .foregroundColor(.green)
+                            } else if user.isGuestAccount {
+                                Text("⏳ 目前為 Guest 訪客臨時帳本（綁定 Gmail 即可保留目前紀錄並轉為正式帳號）")
+                                    .font(.caption)
+                                    .foregroundColor(.orange)
                             }
                         }
                     }
@@ -141,7 +145,11 @@ struct SettingsSheet: View {
                     } label: {
                         HStack {
                             Image(systemName: "envelope.badge.person.crop.fill")
-                            Text(store.currentUser?.isGoogleLinked == true ? "切換或重新連結 Google 帳號" : "使用 Google 帳號登入並綁定此帳本")
+                            Text(
+                                store.currentUser?.isGoogleLinked == true
+                                ? "切換或重新連結 Google 帳號"
+                                : (store.currentUser?.isGuestAccount == true ? "升級綁定 Gmail（保留目前訪客資料）" : "使用 Google 帳號登入並綁定此帳本")
+                            )
                                 .fontWeight(.bold)
                         }
                     }

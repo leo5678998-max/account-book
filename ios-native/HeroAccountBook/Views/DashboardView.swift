@@ -12,6 +12,9 @@ struct DashboardView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    if store.currentUser?.isGuestAccount == true {
+                        guestUpgradeBannerCard
+                    }
                     if store.isExpenseOnlyMode {
                         expenseOnlyHeroCard
                         quickActionsRow
@@ -71,6 +74,44 @@ struct DashboardView: View {
     }
 
     // MARK: - Subviews
+
+    private var guestUpgradeBannerCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "person.badge.shield.checkmark.fill")
+                .font(.title3)
+                .foregroundColor(store.palette.accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("目前為 Guest 訪客體驗帳本")
+                    .font(.caption.weight(.bold))
+                Text("綁定 Gmail 即可永久保存紀錄並跨裝置同步")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+            Spacer(minLength: 4)
+            Button {
+                Task { await store.signInWithGoogle(bindCurrentLedger: true) }
+            } label: {
+                Text("綁定 Gmail")
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.white)
+                    .foregroundColor(.black)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(store.isSigningInWithGoogle)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(store.palette.cardBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(store.palette.accent.opacity(0.45), lineWidth: 1)
+                )
+        )
+    }
 
     private var expenseOnlyHeroCard: some View {
         VStack(alignment: .leading, spacing: 14) {

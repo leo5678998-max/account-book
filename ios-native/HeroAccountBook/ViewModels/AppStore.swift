@@ -55,6 +55,7 @@ final class AppStore: ObservableObject {
     @Published var shouldPresentOnboarding: Bool = false
     @Published var requiresAuthentication: Bool = false
     @Published var isSigningInWithGoogle: Bool = false
+    @Published var isSigningInAsGuest: Bool = false
     @Published var authConfig: AuthConfigResponse?
     @Published var paymentMethods: [PaymentMethodItem] = []
 
@@ -165,7 +166,11 @@ final class AppStore: ObservableObject {
         self.appMode = AppConstants.AppUsageMode(rawValue: savedMode) ?? .fullAsset
         self.onboardingCompleted = UserDefaults.standard.bool(forKey: AppConstants.StorageKeys.onboardingCompleted)
 
-        loadFromLocalCache()
+        if APIClient.shared.accessToken == nil {
+            self.requiresAuthentication = true
+        } else {
+            loadFromLocalCache()
+        }
 
         advisorMessages = [
             AdvisorHistoryMessage(
@@ -235,11 +240,18 @@ final class AppStore: ObservableObject {
         isSyncing = true
         defer { isSyncing = false }
 
-        await flushOfflineQueueIfNeeded()
-
         if let cfg: AuthConfigResponse = try? await APIClient.shared.request("/api/auth/config") {
             self.authConfig = cfg
         }
+
+        // 尚未登入（無 JWT）時停留在「Guest / Gmail」雙入口選擇畫面，避免未驗證直接載入他人帳本
+        guard APIClient.shared.accessToken != nil else {
+            self.isOnline = (self.authConfig != nil)
+            self.requiresAuthentication = true
+            return
+        }
+
+        await flushOfflineQueueIfNeeded()
 
         do {
             async let accTask: [Account] = APIClient.shared.request("/api/accounts")
@@ -339,12 +351,45 @@ final class AppStore: ObservableObject {
     func login(username: String, password: String) async throws {
         let payload = LoginRequest(username: username, password: password)
         let res: TokenResponse = try await APIClient.shared.requestWithBody("/api/auth/login", method: "POST", body: payload)
+        resetLocalSessionData()
         UserDefaults.standard.set(res.access_token, forKey: AppConstants.StorageKeys.accessToken)
         UserDefaults.standard.set(res.user.username, forKey: AppConstants.StorageKeys.currentUsername)
         UserDefaults.standard.set(res.user.effectiveName, forKey: AppConstants.StorageKeys.currentDisplayName)
         self.currentUser = res.user
+        self.requiresAuthentication = false
         await refreshAll(silent: true)
         showBanner("歡迎回來，\(res.user.effectiveName)！")
+    }
+
+    func loginAsGuest() async throws {
+        isSigningInAsGuest = true
+        defer { isSigningInAsGuest = false }
+
+        let res: TokenResponse = try await APIClient.shared.request("/api/auth/guest", method: "POST")
+        resetLocalSessionData()
+        UserDefaults.standard.set(res.access_token, forKey: AppConstants.StorageKeys.accessToken)
+        UserDefaults.standard.set(res.user.username, forKey: AppConstants.StorageKeys.currentUsername)
+        UserDefaults.standard.set(res.user.effectiveName, forKey: AppConstants.StorageKeys.currentDisplayName)
+        self.currentUser = res.user
+        self.requiresAuthentication = false
+        await refreshAll(silent: true)
+        self.shouldPresentOnboarding = true
+        showBanner("已建立獨立 Guest 訪客雲端帳本，隨時可綁定 Gmail 保存資料！")
+    }
+
+    private func resetLocalSessionData() {
+        LocalCacheStore.shared.clear()
+        self.accounts = []
+        self.transactions = []
+        self.bills = []
+        self.recurringSummary = RecurringExpenseSummary()
+        self.stockPortfolio = StockPortfolioSummary()
+        self.installments = []
+        self.monthlyTrends = nil
+        self.paymentMethods = []
+        self.pendingOfflineTransactions = []
+        self.onboardingCompleted = false
+        self.shouldPresentOnboarding = false
     }
 
     func logoutToDefaultSession() async {
@@ -775,6 +820,9 @@ final class AppStore: ObservableObject {
                 bindToken: bindCurrentLedger ? currentToken : nil,
                 bindCurrent: bindCurrentLedger
             )
+            if !bindCurrentLedger {
+                resetLocalSessionData()
+            }
             UserDefaults.standard.set(res.token, forKey: AppConstants.StorageKeys.accessToken)
             self.requiresAuthentication = false
             await refreshAll(silent: true)
@@ -793,10 +841,10 @@ final class AppStore: ObservableObject {
 
     func signOutToAuthGate() {
         UserDefaults.standard.removeObject(forKey: AppConstants.StorageKeys.accessToken)
+        UserDefaults.standard.removeObject(forKey: AppConstants.StorageKeys.currentUsername)
+        UserDefaults.standard.removeObject(forKey: AppConstants.StorageKeys.currentDisplayName)
         self.currentUser = nil
-        self.accounts = []
-        self.transactions = []
-        self.bills = []
+        resetLocalSessionData()
         self.requiresAuthentication = true
     }
 

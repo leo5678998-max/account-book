@@ -164,6 +164,12 @@ struct OnboardingWizardView: View {
                         Text(email)
                             .font(.caption2)
                             .foregroundColor(.secondary)
+                    } else if store.currentUser?.isGuestAccount == true {
+                        Text("目前為 Guest 訪客體驗帳本")
+                            .font(.subheadline.weight(.bold))
+                        Text("現在是獨立訪客帳本，隨時可按右側按鈕綁定 Gmail 永久保留資料")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
                     } else {
                         Text("連結 Google Mail 帳號（選填）")
                             .font(.subheadline.weight(.bold))
