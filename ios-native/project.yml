@@ -16,8 +16,8 @@ targets:
       path: HeroAccountBook/Info.plist
       properties:
         CFBundleDisplayName: 英雄記帳
-        CFBundleShortVersionString: "3.5.6"
-        CFBundleVersion: "356"
+        CFBundleShortVersionString: "3.5.7"
+        CFBundleVersion: "357"
         CFBundleURLTypes:
           - CFBundleTypeRole: Editor
             CFBundleURLName: com.hero.accountbook.oauth

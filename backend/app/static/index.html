@@ -783,7 +783,7 @@
           <div class="flex items-center space-x-2.5">
             <img v-show="currentTheme === 'courage'" :src="courageIcons.computer || '/static/icons/courage_computer.png'" class="w-4 h-4 object-cover rounded shadow-xs" alt="老電腦" />
             <span v-show="currentTheme !== 'courage'" class="inline-flex items-center justify-center"><i data-lucide="bot" class="w-4 h-4 text-emerald-600"></i></span>
-            <span>{{ currentTheme === 'courage' ? '閣樓老電腦' : 'AI 智慧財務顧問' }}</span>
+            <span>{{ currentTheme === 'courage' ? '閣樓上的電腦' : 'AI 智慧財務顧問' }}</span>
           </div>
           <span class="text-[10px] font-mono bg-emerald-100 dark:bg-emerald-900/80 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 rounded font-bold">
             CFP
@@ -901,7 +901,7 @@
             <span class="flex items-center">
               <img v-show="currentTheme === 'courage'" :src="courageIcons.computer || '/static/icons/courage_computer.png'" class="w-4 h-4 mr-2.5 object-cover rounded" alt="老電腦" />
               <span v-show="currentTheme !== 'courage'" class="inline-flex items-center justify-center mr-2.5"><i data-lucide="bot" class="w-4 h-4 text-emerald-600"></i></span>
-              {{ currentTheme === 'courage' ? '閣樓老電腦 (AI 顧問)' : 'AI 智慧財務顧問' }}
+              {{ currentTheme === 'courage' ? '閣樓上的電腦 (AI 顧問)' : 'AI 智慧財務顧問' }}
             </span>
             <span class="text-[10px] font-mono bg-emerald-100 dark:bg-emerald-900/80 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 rounded font-bold">{{ currentTheme === 'courage' ? 'NOWHERE' : 'CFP' }}</span>
           </button>
@@ -1015,7 +1015,7 @@
             <button @click="triggerHaptic('light'); openAdvisorModal()" class="hidden sm:inline-flex relative items-center p-2 sm:px-2.5 sm:py-1.5 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 transition touch-manipulation cursor-pointer" title="AI 智慧財務顧問 (買房、購車、理財診斷)">
               <img v-show="currentTheme === 'courage'" :src="courageIcons.computer || '/static/icons/courage_computer.png'" class="w-4 h-4 sm:mr-1 object-cover rounded" alt="老電腦" />
               <span v-show="currentTheme !== 'courage'" class="inline-flex items-center justify-center sm:mr-1"><i data-lucide="bot" class="w-4 h-4 sm:w-3.5 sm:h-3.5 text-emerald-600"></i></span>
-              <span class="hidden sm:inline">{{ currentTheme === 'courage' ? '閣樓老電腦' : 'AI 財務顧問' }}</span>
+              <span class="hidden sm:inline">{{ currentTheme === 'courage' ? '閣樓上的電腦' : 'AI 財務顧問' }}</span>
               <span v-if="!settings.has_gemini_api_key" class="w-2 h-2 ml-1 rounded-full bg-amber-500 animate-pulse" title="尚未設定 Gemini API Key"></span>
             </button>
 
@@ -3244,7 +3244,7 @@
             </div>
             <div class="flex-1 min-w-0">
               <div class="text-sm font-bold text-emerald-950 dark:text-emerald-200 flex items-center space-x-1.5">
-                <span>{{ currentTheme === 'courage' ? '🖥️ 閣樓老電腦 (AI 顧問)' : 'AI 智慧財務顧問' }}</span>
+                <span>{{ currentTheme === 'courage' ? '🖥️ 閣樓上的電腦 (AI 顧問)' : 'AI 智慧財務顧問' }}</span>
                 <span v-if="!settings.has_gemini_api_key" class="w-2 h-2 ml-1 rounded-full bg-amber-500 animate-pulse" title="尚未設定 Key"></span>
               </div>
               <div class="text-[11px] text-emerald-700/80 dark:text-emerald-300/80 mt-0.5 truncate">{{ currentTheme === 'courage' ? '無名小鎮閣樓毒舌電腦，為你精算買房與開銷' : '依據存款與收支量化試算買房、購車與理財建議' }}</div>
@@ -5618,7 +5618,7 @@
             <div>
               <div class="flex items-center space-x-2">
                 <h3 class="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
-                  {{ currentTheme === 'courage' ? '🖥️ 閣樓老電腦 (AI 財務顧問)' : 'AI 智慧財務顧問' }}
+                  {{ currentTheme === 'courage' ? '🖥️ 閣樓上的電腦 (AI 財務顧問)' : 'AI 智慧財務顧問' }}
                 </h3>
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold"
                   :class="currentTheme === 'courage' ? 'bg-emerald-950 text-emerald-400 border border-emerald-500/40 font-mono' : 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300'">

@@ -3,7 +3,7 @@ import SwiftUI
 enum AppConstants {
     static let defaultServerURL = "https://hero-account-book-leo.fly.dev"
     static let appDisplayName = "英雄記帳"
-    static let appVersion = "3.5.6 Native"
+    static let appVersion = "3.5.7 Native"
     static let oauthCallbackScheme = "heroaccountbook"
 
     enum StorageKeys {
@@ -236,14 +236,14 @@ struct ThemePalette {
     }
 
     func advisorHeaderTitle(courageActive: Bool) -> String {
-        (isCourageTheme && courageActive) ? "閣樓上的傲嬌毒舌老電腦" : "專業 CFP 財務顧問"
+        (isCourageTheme && courageActive) ? "閣樓上的電腦" : "專業 CFP 財務顧問"
     }
 
     func advisorLoadingText(courageActive: Bool) -> String {
-        (isCourageTheme && courageActive) ? "老電腦正在噼啪敲打鍵盤計算中..." : "正在分析您的財務指標..."
+        (isCourageTheme && courageActive) ? "電腦正在計算中..." : "正在分析您的財務指標..."
     }
 
-    static let courageWelcomeMessage = "哼！本大爺是閣樓上的全知電腦。你的每一筆存款與亂花錢紀錄都在我的掌握之中，想問什麼財務問題就快敲鍵盤吧，小笨狗！"
+    static let courageWelcomeMessage = "想問什麼財務問題就快敲鍵盤吧，小笨狗！"
     static let midnightWelcomeMessage = "您好，我是您的 AI 財務顧問。我已同步您雲端即時的淨資產、收支明細與現金流數據，歡迎隨時提問或點擊上方建議問題進行財務健檢。"
 
     var advisorWelcomeMessage: String {
@@ -263,7 +263,7 @@ struct ThemePalette {
     }
 
     var onboardingStep5AdvisorMention: String {
-        isCourageTheme ? "閣樓老電腦顧問" : "AI 財務顧問"
+        isCourageTheme ? "閣樓上的電腦" : "AI 財務顧問"
     }
 
     var settingsVersionLabel: String {
