@@ -1,3 +1,4 @@
+import math
 import time
 import re
 import sys
@@ -98,11 +99,10 @@ def get_currency_rate_to_twd(currency: str) -> float:
 
     ticker_sym = f"{curr}TWD=X"
     try:
-        ticker = yf.Ticker(ticker_sym)
-        rate = ticker.fast_info.get("lastPrice")
-        if rate and rate > 0:
+        rate = _fetch_ticker_last_price(ticker_sym)
+        if rate is not None:
             precision = 4 if curr in ("JPY", "KRW", "VND") else 2
-            final_rate = round(float(rate), precision)
+            final_rate = round(rate, precision)
             _RATE_CACHE[curr] = (final_rate, now)
             return final_rate
     except Exception as e:
@@ -140,6 +140,39 @@ def resolve_symbol(raw_symbol: str) -> str:
     
     return sym
 
+def _to_valid_positive_float(value: Any) -> Optional[float]:
+    """驗證報價或匯率是否為有限且大於 0 的有效數值（排除 None、NaN、inf、<=0）。"""
+    if value is None:
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) and num > 0 else None
+
+
+def _fetch_ticker_last_price(symbol: str) -> Optional[float]:
+    """
+    優先透過 fast_info 取得最新報價；若遇到 NaN、0 或休市無資料，
+    自動退回 5 日歷史收盤價避免抓價失敗。
+    """
+    ticker = yf.Ticker(symbol)
+    fast_info = getattr(ticker, "fast_info", None)
+    if fast_info:
+        for key in ("lastPrice", "regularMarketPrice", "previousClose"):
+            candidate = _to_valid_positive_float(fast_info.get(key))
+            if candidate is not None:
+                return candidate
+
+    hist = ticker.history(period="5d")
+    if hist is not None and not hist.empty and "Close" in hist:
+        closes = hist["Close"].dropna()
+        if not closes.empty:
+            return _to_valid_positive_float(closes.iloc[-1])
+
+    return None
+
+
 def fetch_single_quote(raw_symbol: str) -> Dict[str, Any]:
     """
     抓取單一股票的即時市價、幣別與名稱
@@ -150,24 +183,24 @@ def fetch_single_quote(raw_symbol: str) -> Dict[str, Any]:
     currency = "USD" if not (target_symbol.endswith(".TW") or target_symbol.endswith(".TWO")) else "TWD"
 
     try:
-        ticker = yf.Ticker(target_symbol)
-        last_price = ticker.fast_info.get("lastPrice")
-        
-        # 若以 .TW 找不到且原本是純數字，嘗試櫃買市場 .TWO
-        if (last_price is None or last_price == 0) and target_symbol.endswith(".TW"):
+        last_price = _fetch_ticker_last_price(target_symbol)
+
+        # 若以 .TW 找不到且原本是上市假設，嘗試櫃買市場 .TWO
+        if last_price is None and target_symbol.endswith(".TW"):
             alt_symbol = target_symbol.replace(".TW", ".TWO")
-            alt_ticker = yf.Ticker(alt_symbol)
-            alt_price = alt_ticker.fast_info.get("lastPrice")
-            if alt_price and alt_price > 0:
+            alt_price = _fetch_ticker_last_price(alt_symbol)
+            if alt_price is not None:
                 target_symbol = alt_symbol
                 last_price = alt_price
+                name = POPULAR_NAMES.get(target_symbol, "") or name
 
-        if last_price and last_price > 0:
-            price = round(float(last_price), 2)
+        if last_price is not None:
+            price = round(last_price, 2)
 
         # 若無中文快取名，嘗試取得簡稱
         if not name:
             try:
+                ticker = yf.Ticker(target_symbol)
                 name = ticker.fast_info.get("symbol", "") or target_symbol
             except Exception:
                 name = target_symbol

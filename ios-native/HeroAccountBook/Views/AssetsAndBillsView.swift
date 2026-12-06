@@ -15,6 +15,7 @@ struct AssetsAndBillsView: View {
     @State private var showAddAccountSheet = false
     @State private var editingAccount: Account?
     @State private var showAddStockSheet = false
+    @State private var editingStock: StockHolding?
     @State private var reconcilingBill: Bill?
 
     var body: some View {
@@ -59,6 +60,7 @@ struct AssetsAndBillsView: View {
                             }
                         } else if !store.isExpenseOnlyMode && selectedSection == .stocks {
                             Button {
+                                editingStock = nil
                                 showAddStockSheet = true
                             } label: {
                                 Image(systemName: "plus.circle.fill")
@@ -75,7 +77,7 @@ struct AssetsAndBillsView: View {
                     .environmentObject(store)
             }
             .sheet(isPresented: $showAddStockSheet) {
-                StockFormSheet()
+                StockFormSheet(editingStock: editingStock)
                     .environmentObject(store)
             }
             .sheet(item: $reconcilingBill) { bill in
@@ -286,10 +288,20 @@ struct AssetsAndBillsView: View {
                         Button {
                             Task { await store.refreshStocks() }
                         } label: {
-                            Label("更新報價", systemImage: "arrow.triangle.2.circlepath")
-                                .font(.caption.weight(.bold))
+                            if store.isRefreshingStocks {
+                                HStack(spacing: 6) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    Text("更新中...")
+                                        .font(.caption.weight(.bold))
+                                }
+                            } else {
+                                Label("更新報價", systemImage: "arrow.triangle.2.circlepath")
+                                    .font(.caption.weight(.bold))
+                            }
                         }
                         .buttonStyle(.borderedProminent)
+                        .disabled(store.isRefreshingStocks)
                     }
 
                     HStack {
@@ -314,24 +326,31 @@ struct AssetsAndBillsView: View {
                         .listRowBackground(store.palette.cardBackground)
                 } else {
                     ForEach(store.stockPortfolio.holdings) { st in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("\(st.symbol) \(st.name ?? "")")
-                                    .font(.subheadline.weight(.bold))
-                                Text("\(String(format: "%.2f", st.shares)) 股 · 均價 \(String(format: "%.2f", st.cost_price))")
-                                    .font(.caption2)
-                                    .foregroundColor(.secondary)
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 3) {
-                                Text(Formatters.twd(st.market_value_twd ?? 0))
-                                    .font(.subheadline.weight(.bold))
-                                let pnl = st.unrealized_pnl_twd ?? 0
-                                Text("\(Formatters.twd(pnl, showSign: true)) (\(String(format: "%+.1f%%", st.return_rate ?? 0)))")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundColor(pnl >= 0 ? Color(red: 0.96, green: 0.40, blue: 0.52) : Color(red: 0.20, green: 0.83, blue: 0.60))
+                        Button {
+                            editingStock = st
+                            showAddStockSheet = true
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("\(st.symbol) \(st.name ?? "")")
+                                        .font(.subheadline.weight(.bold))
+                                    let currentPrice = st.current_price ?? st.cost_price
+                                    Text("\(String(format: "%.2f", st.shares)) 股 · 均價 \(String(format: "%.2f", st.cost_price)) · 現價 \(String(format: "%.2f", currentPrice))")
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                VStack(alignment: .trailing, spacing: 3) {
+                                    Text(Formatters.twd(st.market_value_twd ?? 0))
+                                        .font(.subheadline.weight(.bold))
+                                    let pnl = st.unrealized_pnl_twd ?? 0
+                                    Text("\(Formatters.twd(pnl, showSign: true)) (\(String(format: "%+.1f%%", st.return_rate ?? 0)))")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundColor(pnl >= 0 ? Color(red: 0.96, green: 0.40, blue: 0.52) : Color(red: 0.20, green: 0.83, blue: 0.60))
+                                }
                             }
                         }
+                        .buttonStyle(.plain)
                         .listRowBackground(store.palette.cardBackground)
                         .swipeActions {
                             Button(role: .destructive) {
@@ -444,17 +463,20 @@ struct StockFormSheet: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
+    let editingStock: StockHolding?
+
     @State private var symbol = ""
     @State private var name = ""
     @State private var sharesText = ""
     @State private var costPriceText = ""
     @State private var currency = "TWD"
+    @State private var notes = ""
     @State private var isSaving = false
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("新增台美股部位") {
+                Section(editingStock == nil ? "新增台美股部位" : "編輯台美股部位") {
                     TextField("股票代號（台股如 2330.TW / 美股如 NVDA）", text: $symbol)
                         .textInputAutocapitalization(.characters)
                     TextField("顯示名稱（選填，如：台積電）", text: $name)
@@ -466,9 +488,10 @@ struct StockFormSheet: View {
                         .keyboardType(.decimalPad)
                     TextField("平均買入成本單價", text: $costPriceText)
                         .keyboardType(.decimalPad)
+                    TextField("備註（選填）", text: $notes)
                 }
             }
-            .navigationTitle("新增股票持股")
+            .navigationTitle(editingStock == nil ? "新增股票持股" : "編輯股票持股")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -476,25 +499,55 @@ struct StockFormSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("儲存") {
-                        guard let sh = Double(sharesText), sh > 0,
-                              let cp = Double(costPriceText), cp >= 0 else { return }
+                        let normalizedShares = sharesText.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)
+                        let normalizedCost = costPriceText.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)
+                        guard let sh = Double(normalizedShares), sh > 0,
+                              let cp = Double(normalizedCost), cp >= 0 else { return }
+                        let cleanSymbol = symbol.trimmingCharacters(in: .whitespaces).uppercased()
+                        let cleanName = name.trimmingCharacters(in: .whitespaces)
+                        let cleanNotes = notes.trimmingCharacters(in: .whitespaces)
                         isSaving = true
                         Task {
-                            let ok = await store.addStock(
-                                StockCreateRequest(
-                                    symbol: symbol.trimmingCharacters(in: .whitespaces).uppercased(),
-                                    name: name.isEmpty ? nil : name,
-                                    shares: sh,
-                                    cost_price: cp,
-                                    currency: currency,
-                                    notes: nil
+                            let ok: Bool
+                            if let existing = editingStock {
+                                ok = await store.updateStock(
+                                    id: existing.id,
+                                    req: StockUpdateRequest(
+                                        symbol: cleanSymbol,
+                                        name: cleanName.isEmpty ? nil : cleanName,
+                                        shares: sh,
+                                        cost_price: cp,
+                                        currency: currency,
+                                        notes: cleanNotes.isEmpty ? nil : cleanNotes
+                                    )
                                 )
-                            )
+                            } else {
+                                ok = await store.addStock(
+                                    StockCreateRequest(
+                                        symbol: cleanSymbol,
+                                        name: cleanName.isEmpty ? nil : cleanName,
+                                        shares: sh,
+                                        cost_price: cp,
+                                        currency: currency,
+                                        notes: cleanNotes.isEmpty ? nil : cleanNotes
+                                    )
+                                )
+                            }
                             isSaving = false
                             if ok { dismiss() }
                         }
                     }
-                    .disabled(isSaving || symbol.trimmingCharacters(in: .whitespaces).isEmpty || (Double(sharesText) ?? 0) <= 0)
+                    .disabled(isSaving || symbol.trimmingCharacters(in: .whitespaces).isEmpty || (Double(sharesText.replacingOccurrences(of: ",", with: "")) ?? 0) <= 0)
+                }
+            }
+            .onAppear {
+                if let st = editingStock {
+                    symbol = st.symbol
+                    name = st.name ?? ""
+                    sharesText = String(format: "%g", st.shares)
+                    costPriceText = String(format: "%g", st.cost_price)
+                    currency = st.currency ?? "TWD"
+                    notes = st.notes ?? ""
                 }
             }
         }

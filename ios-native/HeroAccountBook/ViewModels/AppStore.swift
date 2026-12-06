@@ -17,6 +17,7 @@ final class AppStore: ObservableObject {
 
     @Published var pendingOfflineTransactions: [PendingOfflineTransaction] = []
     @Published var isSyncing: Bool = false
+    @Published var isRefreshingStocks: Bool = false
     @Published var isOnline: Bool = true
     @Published var lastSyncedText: String = "尚未同步"
     @Published var bannerMessage: String?
@@ -577,10 +578,16 @@ final class AppStore: ObservableObject {
 
     // MARK: - Stocks
 
+    private func reloadStockPortfolio() async throws {
+        let updatedPortfolio: StockPortfolioSummary = try await APIClient.shared.request("/api/stocks")
+        self.stockPortfolio = updatedPortfolio
+        persistCache()
+    }
+
     func addStock(_ req: StockCreateRequest) async -> Bool {
         do {
             let _: StockHolding = try await APIClient.shared.requestWithBody("/api/stocks", method: "POST", body: req)
-            await refreshAll(silent: true)
+            try await reloadStockPortfolio()
             showBanner("已新增持股 \(req.symbol.uppercased())")
             return true
         } catch {
@@ -589,11 +596,27 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func refreshStocks() async {
+    func updateStock(id: Int, req: StockUpdateRequest) async -> Bool {
         do {
-            let _: StockPortfolioSummary = try await APIClient.shared.request("/api/stocks/refresh", method: "POST")
-            await refreshAll(silent: true)
-            showBanner("已更新最新即時股價與匯率")
+            let updated: StockHolding = try await APIClient.shared.requestWithBody("/api/stocks/\(id)", method: "PUT", body: req)
+            try await reloadStockPortfolio()
+            showBanner("已更新持股 \(updated.symbol)")
+            return true
+        } catch {
+            showBanner("更新持股失敗：\(error.localizedDescription)", isError: true)
+            return false
+        }
+    }
+
+    func refreshStocks() async {
+        guard !isRefreshingStocks else { return }
+        isRefreshingStocks = true
+        defer { isRefreshingStocks = false }
+
+        do {
+            let res: StockRefreshResponse = try await APIClient.shared.request("/api/stocks/refresh", method: "POST")
+            try await reloadStockPortfolio()
+            showBanner(res.message ?? "已更新最新即時股價與匯率")
         } catch {
             showBanner("更新股價失敗：\(error.localizedDescription)", isError: true)
         }
@@ -602,7 +625,7 @@ final class AppStore: ObservableObject {
     func deleteStock(_ stock: StockHolding) async {
         do {
             let _: GenericActionResponse = try await APIClient.shared.request("/api/stocks/\(stock.id)", method: "DELETE")
-            await refreshAll(silent: true)
+            try await reloadStockPortfolio()
             showBanner("已移除持股 \(stock.symbol)")
         } catch {
             showBanner("刪除失敗：\(error.localizedDescription)", isError: true)

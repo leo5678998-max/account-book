@@ -6,7 +6,14 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from datetime import datetime
-from app.services.stock_service import resolve_symbol, build_holding_response
+from unittest.mock import patch, MagicMock
+import pandas as pd
+from app.services.stock_service import (
+    resolve_symbol,
+    build_holding_response,
+    _to_valid_positive_float,
+    fetch_single_quote,
+)
 from app.models import StockHolding
 
 
@@ -64,6 +71,33 @@ class TestStockService(unittest.TestCase):
         self.assertEqual(resp.market_value, 54800.0)  # 2000 * 27.4
         self.assertEqual(resp.unrealized_pnl, -2820.0)  # 54800 - 57620
         self.assertEqual(resp.currency, "TWD")
+
+    def test_valid_positive_float_filters_nan_and_zero(self):
+        self.assertEqual(_to_valid_positive_float(123.45), 123.45)
+        self.assertIsNone(_to_valid_positive_float(None))
+        self.assertIsNone(_to_valid_positive_float(0))
+        self.assertIsNone(_to_valid_positive_float(-10))
+        self.assertIsNone(_to_valid_positive_float(float("nan")))
+        self.assertIsNone(_to_valid_positive_float(float("inf")))
+
+    def test_fetch_single_quote_falls_back_to_history_and_two(self):
+        mock_tw_ticker = MagicMock()
+        mock_tw_ticker.fast_info = {"lastPrice": float("nan")}
+        mock_tw_ticker.history.return_value = pd.DataFrame()
+
+        mock_two_ticker = MagicMock()
+        mock_two_ticker.fast_info = {"lastPrice": None, "symbol": "6547.TWO"}
+        mock_two_ticker.history.return_value = pd.DataFrame({"Close": [52.34]})
+
+        def ticker_factory(sym):
+            return mock_two_ticker if sym == "6547.TWO" else mock_tw_ticker
+
+        with patch("app.services.stock_service.yf.Ticker", side_effect=ticker_factory):
+            quote = fetch_single_quote("6547")
+
+        self.assertEqual(quote["symbol"], "6547.TWO")
+        self.assertEqual(quote["price"], 52.34)
+        self.assertEqual(quote["currency"], "TWD")
 
 
 if __name__ == "__main__":

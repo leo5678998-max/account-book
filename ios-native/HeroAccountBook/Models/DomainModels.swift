@@ -267,6 +267,21 @@ struct StockCreateRequest: Codable {
     let notes: String?
 }
 
+struct StockUpdateRequest: Codable {
+    let symbol: String?
+    let name: String?
+    let shares: Double?
+    let cost_price: Double?
+    let currency: String?
+    let notes: String?
+}
+
+struct StockRefreshResponse: Codable {
+    let status: String?
+    let message: String?
+    let updated_count: Int?
+}
+
 // MARK: - Credit Card Installment Models
 
 struct InstallmentPlan: Codable, Identifiable, Equatable {
