@@ -2,6 +2,7 @@ import math
 import time
 import re
 import sys
+import threading
 if sys.platform.startswith('win'):
     try:
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -80,8 +81,19 @@ DEFAULT_FALLBACK_RATES = {
     "PHP": 0.56,
 }
 
+_CACHE_LOCK = threading.RLock()
 _RATE_CACHE = {}
-RATE_CACHE_TTL = 900  # 15 分鐘快取保護，兼顧即時性與請求效能
+_QUOTE_CACHE: Dict[str, tuple] = {}
+RATE_CACHE_TTL = 900  # 15 分鐘匯率快取保護，兼顧即時性與請求效能
+QUOTE_CACHE_TTL = 180  # 3 分鐘全站共用個股報價快取，避免多人重複打 Yahoo Finance 觸發限流
+
+
+def clear_stock_caches() -> None:
+    """清空匯率與個股報價記憶體快取（供強制刷新或單元測試隔離使用）。"""
+    with _CACHE_LOCK:
+        _RATE_CACHE.clear()
+        _QUOTE_CACHE.clear()
+
 
 def get_currency_rate_to_twd(currency: str) -> float:
     """取得任意主要外幣兌新台幣的即時匯率 (支援 USD, JPY, EUR, CNY 等)"""
@@ -92,10 +104,11 @@ def get_currency_rate_to_twd(currency: str) -> float:
         return 1.0
 
     now = time.time()
-    if curr in _RATE_CACHE:
-        rate, ts = _RATE_CACHE[curr]
-        if now - ts < RATE_CACHE_TTL:
-            return rate
+    with _CACHE_LOCK:
+        if curr in _RATE_CACHE:
+            rate, ts = _RATE_CACHE[curr]
+            if now - ts < RATE_CACHE_TTL:
+                return rate
 
     ticker_sym = f"{curr}TWD=X"
     try:
@@ -103,13 +116,15 @@ def get_currency_rate_to_twd(currency: str) -> float:
         if rate is not None:
             precision = 4 if curr in ("JPY", "KRW", "VND") else 2
             final_rate = round(rate, precision)
-            _RATE_CACHE[curr] = (final_rate, now)
+            with _CACHE_LOCK:
+                _RATE_CACHE[curr] = (final_rate, now)
             return final_rate
     except Exception as e:
         print(f"[StockService] 取得 {ticker_sym} 匯率失敗: {e}")
 
     fallback = DEFAULT_FALLBACK_RATES.get(curr, 1.0)
-    _RATE_CACHE[curr] = (fallback, now)
+    with _CACHE_LOCK:
+        _RATE_CACHE[curr] = (fallback, now)
     return fallback
 
 def get_all_supported_currencies_with_rates():
@@ -173,11 +188,18 @@ def _fetch_ticker_last_price(symbol: str) -> Optional[float]:
     return None
 
 
-def fetch_single_quote(raw_symbol: str) -> Dict[str, Any]:
+def fetch_single_quote(raw_symbol: str, force_refresh: bool = False) -> Dict[str, Any]:
     """
-    抓取單一股票的即時市價、幣別與名稱
+    抓取單一股票的即時市價、幣別與名稱（內建 3 分鐘跨使用者共享快取以防 Yahoo Finance 限流）。
     """
     target_symbol = resolve_symbol(raw_symbol)
+    now = time.time()
+    if not force_refresh:
+        with _CACHE_LOCK:
+            cached = _QUOTE_CACHE.get(target_symbol)
+            if cached and (now - cached[1] < QUOTE_CACHE_TTL):
+                return dict(cached[0])
+
     price = 0.0
     name = POPULAR_NAMES.get(target_symbol, "")
     currency = "USD" if not (target_symbol.endswith(".TW") or target_symbol.endswith(".TWO")) else "TWD"
@@ -208,12 +230,17 @@ def fetch_single_quote(raw_symbol: str) -> Dict[str, Any]:
     except Exception as e:
         print(f"[StockService] 抓取 {target_symbol} 報價失敗: {e}")
 
-    return {
+    result = {
         "symbol": target_symbol,
         "name": name,
         "price": price,
         "currency": currency
     }
+    if price > 0:
+        with _CACHE_LOCK:
+            _QUOTE_CACHE[target_symbol] = (dict(result), now)
+            _QUOTE_CACHE[resolve_symbol(raw_symbol)] = (dict(result), now)
+    return result
 
 def refresh_all_stock_prices(db: Session, user_id: Optional[int] = None) -> int:
     """更新資料庫中持股的最新價格 (可針對特定使用者或全部使用者)"""

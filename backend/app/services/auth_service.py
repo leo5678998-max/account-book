@@ -212,12 +212,8 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     return user
 
 
-def run_schema_migrations(engine) -> None:
-    """
-    自動檢查並升級現有 SQLite 資料庫結構：
-    1. 為舊版單租戶資料表補上 user_id 欄位 (預設歸屬於 user_id = 1)
-    2. 若無任何使用者，自動建立 id=1 預設帳號 (admin / admin123)，確保原有帳本資料無縫保留
-    """
+def _run_sqlite_schema_migrations(engine) -> None:
+    """單一職責：執行 SQLite 既有資料表欄位補齊與命名空間遷移。"""
     tables_need_user_id = [
         "accounts",
         "transactions",
@@ -225,14 +221,9 @@ def run_schema_migrations(engine) -> None:
         "system_settings",
         "stock_holdings",
         "recurring_expenses",
-        "installment_plans"
+        "installment_plans",
     ]
-
-    # 確保新資料表如 installment_plans 存在
-    Base.metadata.create_all(bind=engine)
-
     with engine.begin() as conn:
-        # 升級 users 資料表以支援 Google Mail OAuth 綁定與多租戶登入
         try:
             user_rows = conn.execute(text("PRAGMA table_info(users)")).fetchall()
             if user_rows:
@@ -298,7 +289,6 @@ def run_schema_migrations(engine) -> None:
                         conn.execute(text("ALTER TABLE bills ADD COLUMN statement_items_json TEXT NULL"))
 
                 if table == "system_settings":
-                    # 將早期單租戶未加 u1: 前綴之舊設定補齊 u1: 命名空間，確保多使用者儲存同名設定時絕不發生唯一鍵衝突
                     legacy_settings = conn.execute(
                         text("SELECT key, value, description, user_id FROM system_settings WHERE key NOT LIKE 'u%:%' AND key != 'SYSTEM_JWT_SECRET'")
                     ).fetchall()
@@ -316,6 +306,30 @@ def run_schema_migrations(engine) -> None:
                             )
             except Exception as e:
                 print(f"[Migration] 檢查資料表 {table} 時發生警告: {e}")
+
+
+def run_schema_migrations(engine) -> None:
+    """
+    自動檢查並升級現有 SQLite 資料庫結構：
+    1. 為舊版單租戶資料表補上 user_id 欄位 (預設歸屬於 user_id = 1)
+    2. 若無任何使用者，自動建立 id=1 預設帳號 (admin / admin123)，確保原有帳本資料無縫保留
+    """
+    tables_need_user_id = [
+        "accounts",
+        "transactions",
+        "bills",
+        "system_settings",
+        "stock_holdings",
+        "recurring_expenses",
+        "installment_plans"
+    ]
+
+    # 確保新資料表如 installment_plans 存在
+    Base.metadata.create_all(bind=engine)
+
+    # SQLite 專用輕量級欄位自動遷移（PostgreSQL 等正式資料庫應改由 Alembic 遷移）
+    if engine.dialect.name == "sqlite":
+        _run_sqlite_schema_migrations(engine)
 
     # 確保至少存在 id=1 的預設擁有者帳號，讓既有資料有所歸屬
     db = SessionLocal()

@@ -7,6 +7,7 @@ if sys.platform.startswith('win'):
         pass
 
 import os
+from typing import List, Optional
 from fastapi import FastAPI, Request, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
@@ -29,6 +30,23 @@ run_schema_migrations(engine)
 TRUTHY_ENV_VALUES = ("true", "1", "yes")
 ENV_ENABLE_API_DOCS = "ENABLE_API_DOCS"
 ENV_ENABLE_WEB_UI = "ENABLE_WEB_UI"
+ENV_ALLOWED_CORS_ORIGINS = "ALLOWED_CORS_ORIGINS"
+DEFAULT_ALLOWED_CORS_ORIGINS = (
+    "https://hero-account-book-leo.fly.dev",
+    "http://localhost:8000",
+    "http://localhost:8080",
+    "http://127.0.0.1:8000",
+    "http://127.0.0.1:8080",
+)
+
+
+def resolve_cors_origins(raw_env: Optional[str]) -> List[str]:
+    """純邏輯：解析環境變數中之 CORS 白名單網域，預設僅放行正式域名與本機開發端點。"""
+    cleaned = (raw_env or "").strip()
+    if not cleaned:
+        return list(DEFAULT_ALLOWED_CORS_ORIGINS)
+    origins = [item.strip() for item in cleaned.split(",") if item.strip()]
+    return origins or list(DEFAULT_ALLOWED_CORS_ORIGINS)
 HEADLESS_STATUS_PAYLOAD = {
     "status": "ok",
     "message": "Account Book API is running",
@@ -50,11 +68,13 @@ app = FastAPI(
     openapi_url="/openapi.json" if ENABLE_API_DOCS else None,
 )
 
-# 支援跨來源存取 (CORS)
+# 支援跨來源存取 (CORS 白名單可由 ALLOWED_CORS_ORIGINS 覆寫，預設收緊為受信任網域)
+cors_origins = resolve_cors_origins(os.getenv(ENV_ALLOWED_CORS_ORIGINS))
+allow_wildcard_cors = cors_origins == ["*"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=cors_origins,
+    allow_credentials=not allow_wildcard_cors,
     allow_methods=["*"],
     allow_headers=["*"],
 )

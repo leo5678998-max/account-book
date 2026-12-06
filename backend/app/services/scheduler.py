@@ -262,23 +262,45 @@ def cleanup_stale_guest_users(db: Session, max_age_days: int = STALE_GUEST_RETEN
     return cleaned_count
 
 
-def scheduled_daily_routine():
-    """每日排程任務：為所有使用者撈取新帳單、執行自動扣款（若已啟用），並更新股票最新現價與清理逾期訪客"""
-    print(f"[{datetime.now()}] 觸發每日自動巡檢任務...")
-    db = SessionLocal()
-    try:
-        users = db.query(User).all()
-        for u in users:
+def run_daily_routine_for_db(db: Session) -> None:
+    """執行單次每日自動巡檢，以使用者為單位隔離例外，防止單一帳號設定異常影響全體排程。"""
+    users = db.query(User).all()
+    for u in users:
+        try:
             sync_bills_from_gmail(db, user_id=u.id)
+        except Exception as err:
+            db.rollback()
+            print(f"[Scheduler] 使用者 (ID={u.id}) 同步帳單失敗，已隔離略過: {err}")
+
+        try:
             is_enabled = get_setting(db, "AUTO_DEBIT_BILLS", "false", user_id=u.id).lower() in ("true", "1")
             if is_enabled:
                 execute_auto_debits(db, user_id=u.id)
             else:
                 print(f"[Scheduler] 使用者 (ID={u.id}) 停用帳單自動扣款，僅同步帳單不扣款")
-        execute_auto_salary_credits(db)
-        execute_auto_recurring_debits(db)
-        refresh_all_stock_prices(db)
-        cleanup_stale_guest_users(db)
+        except Exception as err:
+            db.rollback()
+            print(f"[Scheduler] 使用者 (ID={u.id}) 自動扣款失敗，已隔離略過: {err}")
+
+    for label, job_fn in (
+        ("自動發薪", execute_auto_salary_credits),
+        ("固定支出扣款", execute_auto_recurring_debits),
+        ("股票報價更新", refresh_all_stock_prices),
+        ("逾期訪客清理", cleanup_stale_guest_users),
+    ):
+        try:
+            job_fn(db)
+        except Exception as err:
+            db.rollback()
+            print(f"[Scheduler] {label} 執行失敗: {err}")
+
+
+def scheduled_daily_routine():
+    """每日排程任務：為所有使用者撈取新帳單、執行自動扣款（若已啟用），並更新股票最新現價與清理逾期訪客"""
+    print(f"[{datetime.now()}] 觸發每日自動巡檢任務...")
+    db = SessionLocal()
+    try:
+        run_daily_routine_for_db(db)
     except Exception as e:
         print(f"[Scheduler] 每日巡檢任務發生錯誤: {e}")
     finally:

@@ -27,7 +27,21 @@ from .onboarding_service import (
 # 領域常數定義 (Domain Constants)
 # ==============================================================================
 WEBHOOK_TOKEN_SETTING_KEY = "WEBHOOK_TOKEN"
+# [相容保留 / 潛在 Dead Code] 舊版全站單一鎖（已升級為依 user_id 獨立鎖定，避免不同使用者互等）
 _webhook_process_lock = threading.RLock()
+_user_locks_registry_guard = threading.Lock()
+_user_webhook_locks: dict[int, threading.RLock] = {}
+
+
+def get_user_webhook_lock(user_id: int) -> threading.RLock:
+    """依使用者 ID 取得獨立的可重入鎖，讓同一使用者的雙推播安全去重，且不同使用者併發記帳互不阻塞。"""
+    uid = int(user_id)
+    with _user_locks_registry_guard:
+        lock = _user_webhook_locks.get(uid)
+        if lock is None:
+            lock = threading.RLock()
+            _user_webhook_locks[uid] = lock
+        return lock
 
 # 智能自動分類關鍵字規則表 (依先後優先順序比對)
 MERCHANT_CATEGORY_RULES: List[Tuple[str, List[str]]] = [
@@ -476,9 +490,9 @@ def process_apple_pay_transaction(db: Session, user_id: int, payload: dict) -> T
     """
     核心記帳流程：
     解析 Webhook Payload、驗證數值、智能匹配帳戶與分類，呼叫 record_transaction 建立交易並更新餘額。
-    使用 _webhook_process_lock 確保執行緒安全，防止雙重推播 (如 LINE Pay + 信用卡) 併發寫入造成重複記帳。
+    使用依 user_id 分流的可重入鎖確保同一使用者的雙重推播 (如 LINE Pay + 信用卡) 併發寫入去重，且不同使用者互不卡鎖。
     """
-    with _webhook_process_lock:
+    with get_user_webhook_lock(user_id):
         db.expire_all()
 
         # 0. 容錯正規化 (支援推播文字解析與 iOS 捷徑鍵值倒置自動校正)

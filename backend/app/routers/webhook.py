@@ -20,6 +20,7 @@ from ..services.rate_limiter import (
 )
 from ..services.webhook_service import (
     get_or_create_webhook_token,
+    get_user_webhook_lock,
     regenerate_webhook_token,
     find_user_by_webhook_token,
     process_apple_pay_transaction,
@@ -110,35 +111,35 @@ def handle_apple_pay_webhook(
         body_token=payload_dict.get("token")
     )
 
-    with _webhook_process_lock:
-        db.expire_all()
-        if not resolved_token:
-            if is_strict_multi_user_auth_enabled(db):
-                webhook_logger.warning("[認證失敗] 多租戶模式下 Webhook 請求未附帶個人金鑰")
-                raise HTTPException(
-                    status_code=401,
-                    detail="未提供個人 Webhook 金鑰。請至 App「設定」複製含專屬 ?token=<金鑰> 的 Webhook 網址或傳入 Header 'X-Webhook-Token'"
-                )
-            # [相容保留 / 潛在 Dead Code] 單機個人自架容錯機制：僅在停用嚴格多租戶鎖時回退記帳至主帳號 (User ID 1)
-            primary_user = db.query(User).filter(User.id == 1).first() or db.query(User).first()
-            if primary_user:
-                webhook_logger.info(f"[自動容錯] Webhook 請求未附帶金鑰，自動回退記帳至主帳號: {primary_user.username}")
-                user = primary_user
-            else:
-                webhook_logger.warning("[認證失敗] 未提供 Webhook 金鑰")
-                raise HTTPException(
-                    status_code=401,
-                    detail="未提供 Webhook 金鑰。請於網址參數加上 ?token=<金鑰> 或傳入 Header 'X-Webhook-Token'"
-                )
+    if not resolved_token:
+        if is_strict_multi_user_auth_enabled(db):
+            webhook_logger.warning("[認證失敗] 多租戶模式下 Webhook 請求未附帶個人金鑰")
+            raise HTTPException(
+                status_code=401,
+                detail="未提供個人 Webhook 金鑰。請至 App「設定」複製含專屬 ?token=<金鑰> 的 Webhook 網址或傳入 Header 'X-Webhook-Token'"
+            )
+        # [相容保留 / 潛在 Dead Code] 單機個人自架容錯機制：僅在停用嚴格多租戶鎖時回退記帳至主帳號 (User ID 1)
+        primary_user = db.query(User).filter(User.id == 1).first() or db.query(User).first()
+        if primary_user:
+            webhook_logger.info(f"[自動容錯] Webhook 請求未附帶金鑰，自動回退記帳至主帳號: {primary_user.username}")
+            user = primary_user
         else:
-            user = find_user_by_webhook_token(db, resolved_token)
-            if not user:
-                webhook_logger.warning(f"[認證失敗] Webhook 金鑰無效: {resolved_token[:6]}***")
-                raise HTTPException(
-                    status_code=401,
-                    detail="Webhook 金鑰無效或不存在，請至系統設定中確認或重新生成金鑰"
-                )
+            webhook_logger.warning("[認證失敗] 未提供 Webhook 金鑰")
+            raise HTTPException(
+                status_code=401,
+                detail="未提供 Webhook 金鑰。請於網址參數加上 ?token=<金鑰> 或傳入 Header 'X-Webhook-Token'"
+            )
+    else:
+        user = find_user_by_webhook_token(db, resolved_token)
+        if not user:
+            webhook_logger.warning(f"[認證失敗] Webhook 金鑰無效: {resolved_token[:6]}***")
+            raise HTTPException(
+                status_code=401,
+                detail="Webhook 金鑰無效或不存在，請至系統設定中確認或重新生成金鑰"
+            )
 
+    with get_user_webhook_lock(user.id):
+        db.expire_all()
         # 執行記帳處理
         try:
             tx = process_apple_pay_transaction(db, user_id=user.id, payload=payload_dict)
