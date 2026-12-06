@@ -147,19 +147,27 @@ def decode_access_token(db: Session, token: str) -> Optional[Dict[str, Any]]:
 SETTING_STRICT_MULTI_USER_AUTH = "STRICT_MULTI_USER_AUTH"
 GLOBAL_JWT_SECRET_KEY = "SYSTEM_JWT_SECRET"
 TRUTHY_AUTH_VALUES = ("true", "1", "yes")
+FALSY_AUTH_VALUES = ("false", "0", "no")
+DEFAULT_STRICT_MULTI_USER_AUTH = True
 
 
 def is_strict_multi_user_auth_enabled(db: Session) -> bool:
-    """檢查是否啟用多租戶強制登入防護（開啟後未帶有效 JWT 將嚴格回傳 401，不再自動回退主帳號）"""
+    """檢查是否啟用多租戶強制登入防護（預設啟用；開啟後未帶有效 JWT 將嚴格回傳 401，不再自動回退主帳號）"""
     env_val = os.getenv(SETTING_STRICT_MULTI_USER_AUTH, "").strip().lower()
     if env_val in TRUTHY_AUTH_VALUES:
         return True
+    if env_val in FALSY_AUTH_VALUES:
+        return False
     scoped_item = db.query(SystemSetting).filter(
         SystemSetting.key == f"u1:{SETTING_STRICT_MULTI_USER_AUTH}"
     ).first()
     if scoped_item and scoped_item.value:
-        return scoped_item.value.strip().lower() in TRUTHY_AUTH_VALUES
-    return False
+        val = scoped_item.value.strip().lower()
+        if val in TRUTHY_AUTH_VALUES:
+            return True
+        if val in FALSY_AUTH_VALUES:
+            return False
+    return DEFAULT_STRICT_MULTI_USER_AUTH
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:

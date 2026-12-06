@@ -33,7 +33,7 @@ struct AuthGateView: View {
                     VStack(spacing: 8) {
                         Text("英雄記帳")
                             .font(.system(size: 30, weight: .bold, design: .rounded))
-                        Text("請選擇登入方式：使用 Gmail 同步雲端，或以 Guest 訪客體驗")
+                        Text("請使用 Google 帳號 (Gmail) 登入或自動建立您的專屬獨立雲端帳本")
                             .font(.subheadline)
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
@@ -70,17 +70,17 @@ struct AuthGateView: View {
                         }
                         .disabled(isBusy)
 
-                        HStack {
-                            Rectangle().fill(Color.white.opacity(0.14)).frame(height: 1)
-                            Text("或")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                            Rectangle().fill(Color.white.opacity(0.14)).frame(height: 1)
-                        }
-                        .padding(.vertical, 2)
+                        // 2. [相容保留] Guest 訪客體驗登入 (僅於後端明確開啟 allow_guest_login 時顯示)
+                        if store.authConfig?.allow_guest_login == true {
+                            HStack {
+                                Rectangle().fill(Color.white.opacity(0.14)).frame(height: 1)
+                                Text("或")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                Rectangle().fill(Color.white.opacity(0.14)).frame(height: 1)
+                            }
+                            .padding(.vertical, 2)
 
-                        // 2. Guest 訪客體驗登入 (雲端獨立隔離臨時帳號，可一鍵綁定 Gmail 轉正)
-                        if store.authConfig?.allow_guest_login ?? true {
                             Button {
                                 enterAsGuest()
                             } label: {
@@ -117,20 +117,27 @@ struct AuthGateView: View {
                             .disabled(isBusy)
                         }
 
-                        // 3. 管理者 / 既有帳密備援入口
-                        Button {
-                            withAnimation { showPasswordForm.toggle() }
-                        } label: {
-                            Label(
-                                showPasswordForm ? "收起帳號密碼登入" : "管理員 / 既有帳號密碼登入",
-                                systemImage: "key.fill"
-                            )
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(.secondary)
+                        // 3. [相容保留] 管理者 / 既有帳密備援入口 (僅於後端明確開啟 allow_password_login 時顯示)
+                        if store.authConfig?.allow_password_login == true {
+                            Button {
+                                withAnimation { showPasswordForm.toggle() }
+                            } label: {
+                                Label(
+                                    showPasswordForm ? "收起帳號密碼登入" : "管理員 / 既有帳號密碼登入",
+                                    systemImage: "key.fill"
+                                )
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(.secondary)
+                            }
+                            .padding(.top, 8)
+                        } else {
+                            Label("多租戶安全隔離模式：每位使用者僅存取個人 Google 帳本", systemImage: "lock.shield.fill")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                                .padding(.top, 6)
                         }
-                        .padding(.top, 8)
 
-                        if showPasswordForm {
+                        if store.authConfig?.allow_password_login == true && showPasswordForm {
                             VStack(spacing: 12) {
                                 TextField("帳號 (Username)", text: $usernameInput)
                                     .textFieldStyle(.roundedBorder)

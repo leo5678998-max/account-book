@@ -166,9 +166,13 @@ class TestOnboardingEndpointsAndWebhookIntegration(unittest.TestCase):
         self.assertEqual(r_done.status_code, 200)
         self.assertTrue(r_done.json()["onboarding_completed"])
 
-        # 觸發 LINE Pay 推播 Webhook：即使預設扣款帳戶是星展，也必須精準扣在綁定的「台新 Richart」！
+        # 取得使用者專屬 Webhook 金鑰並觸發 LINE Pay 推播 Webhook：即使預設扣款帳戶是星展，也必須精準扣在綁定的「台新 Richart」！
+        r_tok = self.client.get("/api/webhook/token", headers=self.headers)
+        self.assertEqual(r_tok.status_code, 200)
+        webhook_tok = r_tok.json()["webhook_token"]
+
         r_wh = self.client.post(
-            "/api/webhook/apple-pay",
+            f"/api/webhook/apple-pay?token={webhook_tok}",
             json={
                 "amount": 180,
                 "merchant": "路易莎咖啡",

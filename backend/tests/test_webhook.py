@@ -390,9 +390,21 @@ class TestWebhookServiceAndEndpoints(unittest.TestCase):
         self.assertIn("[退款]", tx.description)
 
     def test_post_to_root_and_fallback(self):
-        # 測試 iOS 捷徑誤將請求發送至根路徑 '/' (POST /) 且未帶 token 時的防呆容錯
-        res = self.client.post(
+        # 1. 嚴格多租戶模式下，未附帶 Token 呼叫 POST '/' 必須嚴格攔截回傳 401
+        r_unauth = self.client.post(
             "/",
+            json={
+                "app": "LINE",
+                "title": "LINE錢包",
+                "text": "LINE Pay 付款 NT$ 205 付款完成。 商店名稱: 麥當勞"
+            }
+        )
+        self.assertEqual(r_unauth.status_code, 401)
+
+        # 2. 附帶個人專屬 token 呼叫根路徑 '/' (省略 '/api/webhook/apple-pay') 仍可容錯轉發記帳
+        token = get_or_create_webhook_token(self.db, user_id=self.user.id)
+        res = self.client.post(
+            f"/?token={token}",
             json={
                 "app": "LINE",
                 "title": "LINE錢包",
@@ -407,12 +419,12 @@ class TestWebhookServiceAndEndpoints(unittest.TestCase):
 
     def test_twin_notification_account_upgrade(self):
         # 測試 LINE Pay 先到 (使用預設儲蓄帳戶)，隨後信用卡推播到 (明確指定卡片)，扣款帳戶自動升級
-        # 1. 第一筆來自 LINE (未帶特定卡號，使用 savings_acc)
+        token = get_or_create_webhook_token(self.db, user_id=self.user.id)
         initial_savings_bal = self.savings_acc.balance
         initial_card_bal = self.card_acc.balance
 
         res1 = self.client.post(
-            "/",
+            f"/?token={token}",
             json={
                 "app": "LINE",
                 "title": "LINE錢包",
@@ -424,7 +436,7 @@ class TestWebhookServiceAndEndpoints(unittest.TestCase):
 
         # 2. 第二筆 1 秒後來自 信用卡 (明確包含卡片資訊 CUBE 1234)
         res2 = self.client.post(
-            "/",
+            f"/?token={token}",
             json={
                 "app": "國泰世華 CUBE",
                 "title": "",

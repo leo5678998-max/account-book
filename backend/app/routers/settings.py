@@ -15,7 +15,7 @@ from ..services.accounting_service import (
     execute_auto_salary_credits
 )
 from ..services.webhook_service import get_or_create_webhook_token
-from ..services.auth_service import get_current_user
+from ..services.auth_service import get_current_user, is_strict_multi_user_auth_enabled
 from ..services.integrations.gmail_service import GmailService
 from ..services.integrations.imap_service import ImapService
 from ..services.insurance_service import calculate_insurance_summary
@@ -406,6 +406,8 @@ def google_auth_callback(
         return complete_ios_google_oauth_callback(code=code, state=state, error=error, db=db)
 
     # [相容保留 / 潛在 Dead Code] 舊版 Gmail OAuth 信箱收信授權回調
+    if is_strict_multi_user_auth_enabled(db):
+        raise HTTPException(status_code=401, detail="缺少或無效的 Google OAuth 驗證狀態 (state)，請由 App 重新發起登入")
     if not code:
         return {"status": "error", "message": "缺少授權碼 (code)"}
     gmail = GmailService(db, user_id=1)

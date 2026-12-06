@@ -203,6 +203,7 @@ class TestPhase3MultiTenantAndGoogleCallbackIntegration(unittest.TestCase):
         self.assertEqual(r_leo_accs.status_code, 200)
         self.assertEqual(r_leo_accs.json()[0]["balance"], 88000.0)
 
+    @patch("app.routers.auth.ALLOW_GUEST_LOGIN", True)
     @patch("app.routers.auth.exchange_google_code_for_profile")
     def test_guest_isolated_account_and_upgrade_to_gmail(self, mock_exchange):
         import urllib.parse

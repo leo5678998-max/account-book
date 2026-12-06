@@ -103,24 +103,36 @@ struct SettingsSheet: View {
                 }
 
                 Section {
+                    let personalURL = personalWebhookURL
                     HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Apple Pay 自動記帳捷徑網址")
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Apple Pay 自動記帳個人專屬捷徑網址")
                                 .font(.subheadline.weight(.medium))
-                            Text("\(APIClient.shared.baseURLString)/")
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
+                            if let urlText = personalURL {
+                                Text(urlText)
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(2)
+                            } else {
+                                Text("尚未取得專屬金鑰，請先點擊上方「儲存並測試雲端連線」同步設定")
+                                    .font(.caption2)
+                                    .foregroundColor(.orange)
+                            }
                         }
                         Spacer()
-                        Button("複製網址") {
-                            UIPasteboard.general.string = "\(APIClient.shared.baseURLString)/"
-                            store.showBanner("已複製永久雲端 Webhook 網址")
+                        Button("複製專屬網址") {
+                            guard let urlText = personalURL else { return }
+                            UIPasteboard.general.string = urlText
+                            store.showBanner("已複製含個人金鑰的 Webhook 網址")
                         }
                         .buttonStyle(.bordered)
                         .font(.caption.weight(.bold))
+                        .disabled(personalURL == nil)
                     }
                 } header: {
                     Text("iOS 捷徑自動化 Webhook")
+                } footer: {
+                    Text("此網址已內含您的個人專屬身分金鑰 (?token=...)，請貼入 iOS 捷徑自動化並妥善保管，切勿與他人共用。")
                 }
 
                 Section {
@@ -155,55 +167,57 @@ struct SettingsSheet: View {
                     }
                     .disabled(store.isSigningInWithGoogle)
 
-                    if (store.currentUser?.id ?? 1) == 1 {
+                    if (store.currentUser?.id ?? 0) == 1 {
                         Toggle(
-                            "多使用者隱私鎖（新裝置須先登入）",
+                            "多使用者隱私鎖（未登入禁止回退存取）",
                             isOn: Binding(
-                                get: { store.authConfig?.strict_multi_user_auth ?? false },
+                                get: { store.authConfig?.strict_multi_user_auth ?? true },
                                 set: { enabled in
                                     Task { await store.updateStrictSecurityMode(enabled) }
                                 }
                             )
                         )
-                    }
 
-                    DisclosureGroup("帳號密碼登入 / Google OAuth 憑證進階設定") {
-                        TextField("帳號 (Username)", text: $usernameInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        SecureField("密碼 (Password)", text: $passwordInput)
+                        DisclosureGroup("管理員進階設定（Google OAuth 憑證）") {
+                            if store.authConfig?.allow_password_login == true {
+                                TextField("帳號 (Username)", text: $usernameInput)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                SecureField("密碼 (Password)", text: $passwordInput)
 
-                        if let err = authErrorText {
-                            Text(err)
-                                .font(.caption)
-                                .foregroundColor(.red)
-                        }
+                                if let err = authErrorText {
+                                    Text(err)
+                                        .font(.caption)
+                                        .foregroundColor(.red)
+                                }
 
-                        Button(isLoggingIn ? "登入驗證中..." : "以帳號密碼切換帳本") {
-                            performLogin()
-                        }
-                        .disabled(isLoggingIn || usernameInput.isEmpty || passwordInput.isEmpty)
+                                Button(isLoggingIn ? "登入驗證中..." : "以帳號密碼切換帳本") {
+                                    performLogin()
+                                }
+                                .disabled(isLoggingIn || usernameInput.isEmpty || passwordInput.isEmpty)
 
-                        Divider()
-
-                        TextField("Google OAuth Client ID（留空維持不變）", text: $googleClientIdInput)
-                            .font(.caption)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        SecureField("Google OAuth Client Secret（留空維持不變）", text: $googleClientSecretInput)
-                            .font(.caption)
-
-                        HStack {
-                            Text("Google Redirect URI")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                            Spacer()
-                            Button("複製回調網址") {
-                                let cb = store.authConfig?.google_callback_uri ?? "\(APIClient.shared.baseURLString)/api/auth/google/callback"
-                                UIPasteboard.general.string = cb
-                                store.showBanner("已複製 Google Redirect URI，請貼入 Google Cloud Console")
+                                Divider()
                             }
-                            .font(.caption.weight(.bold))
+
+                            TextField("Google OAuth Client ID（留空維持不變）", text: $googleClientIdInput)
+                                .font(.caption)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            SecureField("Google OAuth Client Secret（留空維持不變）", text: $googleClientSecretInput)
+                                .font(.caption)
+
+                            HStack {
+                                Text("Google Redirect URI")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                Spacer()
+                                Button("複製回調網址") {
+                                    let cb = store.authConfig?.google_callback_uri ?? "\(APIClient.shared.baseURLString)/api/auth/google/callback"
+                                    UIPasteboard.general.string = cb
+                                    store.showBanner("已複製 Google Redirect URI，請貼入 Google Cloud Console")
+                                }
+                                .font(.caption.weight(.bold))
+                            }
                         }
                     }
 
@@ -274,6 +288,16 @@ struct SettingsSheet: View {
                     .environmentObject(store)
             }
         }
+    }
+
+    private var personalWebhookURL: String? {
+        if let path = store.settingsStatus.webhook_url, !path.trimmingCharacters(in: .whitespaces).isEmpty {
+            return "\(APIClient.shared.baseURLString)\(path)"
+        }
+        if let tok = store.settingsStatus.webhook_token, !tok.trimmingCharacters(in: .whitespaces).isEmpty {
+            return "\(APIClient.shared.baseURLString)/api/webhook/apple-pay?token=\(tok)"
+        }
+        return nil
     }
 
     private func saveAndPingServer() {

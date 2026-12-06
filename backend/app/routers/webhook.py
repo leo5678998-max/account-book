@@ -11,7 +11,7 @@ from ..schemas import (
     ApplePayWebhookResponse,
     WebhookTokenResponse,
 )
-from ..services.auth_service import get_current_user
+from ..services.auth_service import get_current_user, is_strict_multi_user_auth_enabled
 from ..services.webhook_service import (
     get_or_create_webhook_token,
     regenerate_webhook_token,
@@ -106,7 +106,13 @@ def handle_apple_pay_webhook(
     with _webhook_process_lock:
         db.expire_all()
         if not resolved_token:
-            # 個人自架環境容錯機制：若未提供金鑰，自動回退記帳至主要管理員 (User ID 1)
+            if is_strict_multi_user_auth_enabled(db):
+                webhook_logger.warning("[認證失敗] 多租戶模式下 Webhook 請求未附帶個人金鑰")
+                raise HTTPException(
+                    status_code=401,
+                    detail="未提供個人 Webhook 金鑰。請至 App「設定」複製含專屬 ?token=<金鑰> 的 Webhook 網址或傳入 Header 'X-Webhook-Token'"
+                )
+            # [相容保留 / 潛在 Dead Code] 單機個人自架容錯機制：僅在停用嚴格多租戶鎖時回退記帳至主帳號 (User ID 1)
             primary_user = db.query(User).filter(User.id == 1).first() or db.query(User).first()
             if primary_user:
                 webhook_logger.info(f"[自動容錯] Webhook 請求未附帶金鑰，自動回退記帳至主帳號: {primary_user.username}")

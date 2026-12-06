@@ -36,6 +36,7 @@ struct UserProfile: Codable, Equatable {
 struct AuthConfigResponse: Codable, Equatable {
     let allow_registration: Bool
     let allow_guest_login: Bool?
+    let allow_password_login: Bool?
     let google_login_configured: Bool?
     let strict_multi_user_auth: Bool?
     let google_callback_uri: String?

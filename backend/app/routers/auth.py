@@ -42,18 +42,21 @@ from ..services.google_auth_service import (
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
-# 是否開放外網使用者公開註冊帳號 (預設關閉以提升資安防護；需要註冊時可在環境變數指定 ALLOW_REGISTRATION=true)
+# 是否開放外網使用者公開註冊帳號 (預設關閉；全面改用 Google OAuth 登入建帳)
 ALLOW_REGISTRATION = os.getenv("ALLOW_REGISTRATION", "false").lower() in ("true", "1")
-# 是否開放建立隔離之雲端臨時 Guest 訪客體驗帳號
-ALLOW_GUEST_LOGIN = os.getenv("ALLOW_GUEST_LOGIN", "true").lower() in ("true", "1", "yes")
+# 是否開放建立隔離之雲端臨時 Guest 訪客體驗帳號 (公開多人模式預設關閉，僅開放 Google OAuth)
+ALLOW_GUEST_LOGIN = os.getenv("ALLOW_GUEST_LOGIN", "false").lower() in ("true", "1", "yes")
+# 是否開放傳統帳號密碼登入端點 (公開多人模式預設關閉，僅開放 Google OAuth)
+ALLOW_PASSWORD_LOGIN = os.getenv("ALLOW_PASSWORD_LOGIN", "false").lower() in ("true", "1", "yes")
 
 
 @router.get("/config")
 def get_auth_config(request: Request, db: Session = Depends(get_db)):
-    """取得認證相關公開配置（公開註冊、訪客體驗、Google 登入就緒狀態與回調網址）"""
+    """取得認證相關公開配置（公開註冊、訪客體驗、密碼登入、Google 登入就緒狀態與回調網址）"""
     return {
         "allow_registration": ALLOW_REGISTRATION,
         "allow_guest_login": ALLOW_GUEST_LOGIN,
+        "allow_password_login": ALLOW_PASSWORD_LOGIN,
         "google_login_configured": is_google_login_configured(db),
         "strict_multi_user_auth": is_strict_multi_user_auth_enabled(db),
         "google_callback_uri": resolve_public_callback_uri(request),
@@ -124,7 +127,10 @@ def register_user(req: UserRegister, db: Session = Depends(get_db)):
 
 @router.post("/login", response_model=TokenResponse)
 def login_user(req: UserLogin, db: Session = Depends(get_db)):
-    """使用者帳號密碼登入"""
+    """[相容保留 / 潛在 Dead Code] 傳統帳號密碼登入（僅當 ALLOW_PASSWORD_LOGIN=true 時開放，預設僅限 Google OAuth 登入）"""
+    if not ALLOW_PASSWORD_LOGIN:
+        raise HTTPException(status_code=403, detail="目前系統僅開放 Google 帳號登入，密碼登入已停用")
+
     username = (req.username or "").strip()
     password = req.password or ""
 
