@@ -306,9 +306,14 @@ struct AssetsAndBillsView: View {
 
                     HStack {
                         let pnl = store.stockPortfolio.total_unrealized_pnl_twd
-                        Text("未實現損益：\(Formatters.twd(pnl, showSign: true)) (\(String(format: "%+.2f%%", store.stockPortfolio.total_return_rate)))")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(pnl >= 0 ? Color(red: 0.96, green: 0.40, blue: 0.52) : Color(red: 0.20, green: 0.83, blue: 0.60))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("投入成本：\(Formatters.twd(store.stockPortfolio.total_cost_twd))")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                            Text("未實現損益：\(Formatters.twd(pnl, showSign: true)) (\(String(format: "%+.2f%%", store.stockPortfolio.total_return_rate)))")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(pnl >= 0 ? Color(red: 0.96, green: 0.40, blue: 0.52) : Color(red: 0.20, green: 0.83, blue: 0.60))
+                        }
                         Spacer()
                         Text("USD/TWD: \(String(format: "%.2f", store.stockPortfolio.usd_to_twd_rate))")
                             .font(.caption2)
@@ -366,7 +371,7 @@ struct AssetsAndBillsView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .refreshable {
-            await store.refreshAll(silent: false)
+            await store.refreshStocks()
         }
     }
 }

@@ -95,7 +95,7 @@ def clear_stock_caches() -> None:
         _QUOTE_CACHE.clear()
 
 
-def get_currency_rate_to_twd(currency: str) -> float:
+def get_currency_rate_to_twd(currency: str, force_refresh: bool = False) -> float:
     """取得任意主要外幣兌新台幣的即時匯率 (支援 USD, JPY, EUR, CNY 等)"""
     if not currency:
         return 1.0
@@ -104,11 +104,12 @@ def get_currency_rate_to_twd(currency: str) -> float:
         return 1.0
 
     now = time.time()
-    with _CACHE_LOCK:
-        if curr in _RATE_CACHE:
-            rate, ts = _RATE_CACHE[curr]
-            if now - ts < RATE_CACHE_TTL:
-                return rate
+    if not force_refresh:
+        with _CACHE_LOCK:
+            if curr in _RATE_CACHE:
+                rate, ts = _RATE_CACHE[curr]
+                if now - ts < RATE_CACHE_TTL:
+                    return rate
 
     ticker_sym = f"{curr}TWD=X"
     try:
@@ -242,15 +243,22 @@ def fetch_single_quote(raw_symbol: str, force_refresh: bool = False) -> Dict[str
             _QUOTE_CACHE[resolve_symbol(raw_symbol)] = (dict(result), now)
     return result
 
-def refresh_all_stock_prices(db: Session, user_id: Optional[int] = None) -> int:
-    """更新資料庫中持股的最新價格 (可針對特定使用者或全部使用者)"""
+def refresh_all_stock_prices(
+    db: Session,
+    user_id: Optional[int] = None,
+    force_refresh: bool = False,
+) -> int:
+    """更新資料庫中持股的最新價格 (可針對特定使用者或全部使用者；手動刷新時 force_refresh=True 繞過快取)"""
+    if force_refresh:
+        get_currency_rate_to_twd("USD", force_refresh=True)
+
     query = db.query(StockHolding)
     if user_id is not None:
         query = query.filter(StockHolding.user_id == user_id)
     holdings = query.all()
     updated_count = 0
     for h in holdings:
-        quote = fetch_single_quote(h.symbol)
+        quote = fetch_single_quote(h.symbol, force_refresh=force_refresh)
         if quote.get("price", 0) > 0:
             h.current_price = quote["price"]
             h.currency = quote.get("currency", h.currency)
@@ -264,6 +272,16 @@ def refresh_all_stock_prices(db: Session, user_id: Optional[int] = None) -> int:
     return updated_count
 
 
+def _resolve_stock_rate(currency: Optional[str], usd_rate: float) -> float:
+    """依持股幣別回傳對新台幣匯率，重用單次彙總已取得的美元匯率避免重複請求。"""
+    curr = (currency or "TWD").strip().upper()
+    if curr in ("TWD", "NTD", "NT$", "NT", ""):
+        return 1.0
+    if curr == "USD":
+        return usd_rate
+    return get_currency_rate_to_twd(curr)
+
+
 def build_holding_response(h: StockHolding, usd_rate: Optional[float] = None) -> StockHoldingResponse:
     """計算單一持股之成本、現值、未實現損益與台幣折算"""
     if usd_rate is None:
@@ -274,7 +292,10 @@ def build_holding_response(h: StockHolding, usd_rate: Optional[float] = None) ->
     mv = round(h.shares * price, 2)
     pnl = round(mv - cost, 2)
     ret = round((pnl / cost * 100), 2) if cost > 0 else 0.0
-    rate = usd_rate if h.currency == "USD" else 1.0
+    rate = _resolve_stock_rate(h.currency, usd_rate)
+    cost_twd = round(cost * rate, 2)
+    mv_twd = round(mv * rate, 2)
+    pnl_twd = round(mv_twd - cost_twd, 2)
 
     return StockHoldingResponse(
         id=h.id,
@@ -289,8 +310,8 @@ def build_holding_response(h: StockHolding, usd_rate: Optional[float] = None) ->
         market_value=mv,
         unrealized_pnl=pnl,
         return_rate=ret,
-        market_value_twd=round(mv * rate, 2),
-        unrealized_pnl_twd=round(pnl * rate, 2),
+        market_value_twd=mv_twd,
+        unrealized_pnl_twd=pnl_twd,
         created_at=h.created_at,
         updated_at=h.updated_at
     )
@@ -309,18 +330,21 @@ def build_portfolio_summary(db: Session, user_id: int = 1) -> StockPortfolioSumm
 
     for h in holdings:
         res = build_holding_response(h, usd_rate)
-        rate = usd_rate if h.currency == "USD" else 1.0
-        total_market_value_twd += res.total_cost * rate + res.unrealized_pnl * rate
-        total_cost_twd += res.total_cost * rate
+        rate = _resolve_stock_rate(h.currency, usd_rate)
+        cost_twd = round(res.total_cost * rate, 2)
+        total_market_value_twd += res.market_value_twd
+        total_cost_twd += cost_twd
         holding_responses.append(res)
 
-    total_unrealized_pnl_twd = total_market_value_twd - total_cost_twd
+    total_market_value_twd = round(total_market_value_twd, 2)
+    total_cost_twd = round(total_cost_twd, 2)
+    total_unrealized_pnl_twd = round(total_market_value_twd - total_cost_twd, 2)
     total_return_rate = round((total_unrealized_pnl_twd / total_cost_twd * 100), 2) if total_cost_twd > 0 else 0.0
 
     return StockPortfolioSummary(
-        total_market_value_twd=round(total_market_value_twd, 2),
-        total_cost_twd=round(total_cost_twd, 2),
-        total_unrealized_pnl_twd=round(total_unrealized_pnl_twd, 2),
+        total_market_value_twd=total_market_value_twd,
+        total_cost_twd=total_cost_twd,
+        total_unrealized_pnl_twd=total_unrealized_pnl_twd,
         total_return_rate=total_return_rate,
         usd_to_twd_rate=usd_rate,
         holdings=holding_responses

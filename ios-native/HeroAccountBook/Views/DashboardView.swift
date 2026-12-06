@@ -249,7 +249,17 @@ struct DashboardView: View {
 
             HStack(spacing: 12) {
                 metricPill(title: "活存與現金", value: Formatters.compactTWD(store.liquidCashBalance), color: store.palette.secondaryAccent)
-                metricPill(title: "台美股市值", value: Formatters.compactTWD(store.stockPortfolio.total_market_value_twd), color: .cyan)
+                metricPill(
+                    title: "台美股市值",
+                    value: Formatters.twd(store.stockPortfolio.total_market_value_twd),
+                    color: .cyan,
+                    subtitle: store.stockPortfolio.holdings.isEmpty
+                        ? nil
+                        : "損益 \(Formatters.twd(store.stockPortfolio.total_unrealized_pnl_twd, showSign: true))",
+                    subtitleColor: store.stockPortfolio.total_unrealized_pnl_twd >= 0
+                        ? Color(red: 0.96, green: 0.40, blue: 0.52)
+                        : Color(red: 0.20, green: 0.83, blue: 0.60)
+                )
                 metricPill(title: "待核對帳單", value: "\(store.pendingBillsCount) 張", color: store.pendingBillsCount > 0 ? Color.orange : .green)
             }
         }
@@ -273,7 +283,13 @@ struct DashboardView: View {
         )
     }
 
-    private func metricPill(title: String, value: String, color: Color) -> some View {
+    private func metricPill(
+        title: String,
+        value: String,
+        color: Color,
+        subtitle: String? = nil,
+        subtitleColor: Color = .secondary
+    ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.caption2)
@@ -282,7 +298,14 @@ struct DashboardView: View {
                 .font(.subheadline.weight(.bold))
                 .foregroundColor(color)
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.65)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(subtitleColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)

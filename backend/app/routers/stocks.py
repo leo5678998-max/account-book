@@ -124,6 +124,6 @@ def refresh_stock_quotes(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """手動觸發當前使用者所有持股市價更新"""
-    count = refresh_all_stock_prices(db, user_id=current_user.id)
+    """手動觸發當前使用者所有持股市價更新（繞過短期快取強制抓取最新報價與匯率）"""
+    count = refresh_all_stock_prices(db, user_id=current_user.id, force_refresh=True)
     return {"status": "success", "message": f"已成功更新 {count} 檔持股市價", "updated_count": count}
