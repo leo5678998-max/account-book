@@ -55,6 +55,26 @@ class TestAuthSecurity(unittest.TestCase):
         r_webhook = self.client.post("/api/webhook/apple-pay", json={"amount": 100, "merchant": "7-11"})
         self.assertEqual(r_webhook.status_code, 401)
 
+    def test_public_oauth_brand_and_legal_pages(self):
+        """驗證 Google OAuth 發布所需之首頁、隱私權政策與服務條款頁面可正常存取"""
+        r_api_root = self.client.get("/", headers={"Accept": "application/json"})
+        self.assertEqual(r_api_root.status_code, 200)
+        self.assertEqual(r_api_root.json().get("mode"), "native-api-only")
+
+        r_browser_root = self.client.get("/", headers={"Accept": "text/html"})
+        self.assertEqual(r_browser_root.status_code, 200)
+        self.assertIn("text/html", r_browser_root.headers.get("content-type", ""))
+        self.assertIn("Account-book", r_browser_root.text)
+
+        r_privacy = self.client.get("/privacy")
+        self.assertEqual(r_privacy.status_code, 200)
+        self.assertIn("隱私權政策", r_privacy.text)
+        self.assertIn("leo5678998@gmail.com", r_privacy.text)
+
+        r_terms = self.client.get("/terms")
+        self.assertEqual(r_terms.status_code, 200)
+        self.assertIn("服務條款", r_terms.text)
+
 
 if __name__ == "__main__":
     unittest.main()

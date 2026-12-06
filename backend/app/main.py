@@ -9,7 +9,7 @@ if sys.platform.startswith('win'):
 import os
 from fastapi import FastAPI, Request, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
@@ -17,6 +17,7 @@ from .core.database import engine, Base, get_db
 from .schemas import ApplePayWebhookPayload, ApplePayWebhookResponse
 from . import models  # 確保所有 ORM Model 均被載入註冊
 from .services.auth_service import run_schema_migrations
+from .services.public_pages import render_home_page, render_privacy_page, render_terms_page
 from .services.scheduler import start_scheduler, stop_scheduler
 from .routers import auth, accounts, transactions, bills, stocks, recurring, settings, analytics, webhook, installments, ai_advisor, onboarding
 
@@ -65,8 +66,8 @@ if ENABLE_WEB_UI and os.path.exists(static_dir):
 
 
 @app.get("/")
-def serve_index():
-    # [相容保留 / 潛在 Dead Code] 舊版網頁首頁入口；預設回傳純 API 運行狀態以強化公網隱身資安
+def serve_index(request: Request):
+    # [相容保留 / 潛在 Dead Code] 舊版網頁首頁入口；預設僅對瀏覽器請求提供純淨應用程式首頁，API 請求維持回傳純 JSON 狀態
     if ENABLE_WEB_UI:
         index_file = os.path.join(static_dir, "index.html")
         if os.path.exists(index_file):
@@ -78,7 +79,21 @@ def serve_index():
                     "Expires": "0"
                 }
             )
+    if "text/html" in request.headers.get("accept", "").lower():
+        return HTMLResponse(content=render_home_page())
     return HEADLESS_STATUS_PAYLOAD
+
+
+@app.get("/privacy", include_in_schema=False)
+def serve_privacy_policy():
+    """提供 Google OAuth 同意畫面使用之公開隱私權政策頁面"""
+    return HTMLResponse(content=render_privacy_page())
+
+
+@app.get("/terms", include_in_schema=False)
+def serve_terms_of_service():
+    """提供 Google OAuth 同意畫面使用之公開服務條款頁面"""
+    return HTMLResponse(content=render_terms_page())
 
 
 @app.post("/", response_model=ApplePayWebhookResponse, include_in_schema=False)
