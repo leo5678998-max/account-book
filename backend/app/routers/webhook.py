@@ -21,6 +21,7 @@ from ..services.rate_limiter import (
 from ..services.webhook_service import (
     get_or_create_webhook_token,
     get_user_webhook_lock,
+    get_webhook_token_lock,
     regenerate_webhook_token,
     find_user_by_webhook_token,
     process_apple_pay_transaction,
@@ -111,66 +112,68 @@ def handle_apple_pay_webhook(
         body_token=payload_dict.get("token")
     )
 
-    if not resolved_token:
-        if is_strict_multi_user_auth_enabled(db):
-            webhook_logger.warning("[認證失敗] 多租戶模式下 Webhook 請求未附帶個人金鑰")
-            raise HTTPException(
-                status_code=401,
-                detail="未提供個人 Webhook 金鑰。請至 App「設定」複製含專屬 ?token=<金鑰> 的 Webhook 網址或傳入 Header 'X-Webhook-Token'"
-            )
-        # [相容保留 / 潛在 Dead Code] 單機個人自架容錯機制：僅在停用嚴格多租戶鎖時回退記帳至主帳號 (User ID 1)
-        primary_user = db.query(User).filter(User.id == 1).first() or db.query(User).first()
-        if primary_user:
-            webhook_logger.info(f"[自動容錯] Webhook 請求未附帶金鑰，自動回退記帳至主帳號: {primary_user.username}")
-            user = primary_user
-        else:
-            webhook_logger.warning("[認證失敗] 未提供 Webhook 金鑰")
-            raise HTTPException(
-                status_code=401,
-                detail="未提供 Webhook 金鑰。請於網址參數加上 ?token=<金鑰> 或傳入 Header 'X-Webhook-Token'"
-            )
-    else:
-        user = find_user_by_webhook_token(db, resolved_token)
-        if not user:
-            webhook_logger.warning(f"[認證失敗] Webhook 金鑰無效: {resolved_token[:6]}***")
-            raise HTTPException(
-                status_code=401,
-                detail="Webhook 金鑰無效或不存在，請至系統設定中確認或重新生成金鑰"
-            )
-
-    with get_user_webhook_lock(user.id):
+    with get_webhook_token_lock(resolved_token):
         db.expire_all()
-        # 執行記帳處理
-        try:
-            tx = process_apple_pay_transaction(db, user_id=user.id, payload=payload_dict)
-        except HTTPException as he:
-            # 隱私保護：非交易或金額為空等失敗時，遮罩私人對話內文
-            safe_title = _sanitize_log_text(payload_dict.get('title'))
-            safe_text = _sanitize_log_text(payload_dict.get('text'))
-            webhook_logger.warning(
-                f"[記帳失敗] 原因: {he.detail} | App: {payload_dict.get('app')} | 標題: {safe_title} | 內文: {safe_text}"
+        if not resolved_token:
+            if is_strict_multi_user_auth_enabled(db):
+                webhook_logger.warning("[認證失敗] 多租戶模式下 Webhook 請求未附帶個人金鑰")
+                raise HTTPException(
+                    status_code=401,
+                    detail="未提供個人 Webhook 金鑰。請至 App「設定」複製含專屬 ?token=<金鑰> 的 Webhook 網址或傳入 Header 'X-Webhook-Token'"
+                )
+            # [相容保留 / 潛在 Dead Code] 單機個人自架容錯機制：僅在停用嚴格多租戶鎖時回退記帳至主帳號 (User ID 1)
+            primary_user = db.query(User).filter(User.id == 1).first() or db.query(User).first()
+            if primary_user:
+                webhook_logger.info(f"[自動容錯] Webhook 請求未附帶金鑰，自動回退記帳至主帳號: {primary_user.username}")
+                user = primary_user
+            else:
+                webhook_logger.warning("[認證失敗] 未提供 Webhook 金鑰")
+                raise HTTPException(
+                    status_code=401,
+                    detail="未提供 Webhook 金鑰。請於網址參數加上 ?token=<金鑰> 或傳入 Header 'X-Webhook-Token'"
+                )
+        else:
+            user = find_user_by_webhook_token(db, resolved_token)
+            if not user:
+                webhook_logger.warning(f"[認證失敗] Webhook 金鑰無效: {resolved_token[:6]}***")
+                raise HTTPException(
+                    status_code=401,
+                    detail="Webhook 金鑰無效或不存在，請至系統設定中確認或重新生成金鑰"
+                )
+
+        with get_user_webhook_lock(user.id):
+            db.expire_all()
+            # 執行記帳處理
+            try:
+                tx = process_apple_pay_transaction(db, user_id=user.id, payload=payload_dict)
+            except HTTPException as he:
+                # 隱私保護：非交易或金額為空等失敗時，遮罩私人對話內文
+                safe_title = _sanitize_log_text(payload_dict.get('title'))
+                safe_text = _sanitize_log_text(payload_dict.get('text'))
+                webhook_logger.warning(
+                    f"[記帳失敗] 原因: {he.detail} | App: {payload_dict.get('app')} | 標題: {safe_title} | 內文: {safe_text}"
+                )
+                raise he
+            except Exception as e:
+                webhook_logger.error(f"[系統異常] 錯誤: {e} | Payload: {payload_dict}", exc_info=True)
+                raise HTTPException(status_code=500, detail=f"記帳處理失敗: {str(e)}")
+
+            # 查詢受影響帳戶最新資訊
+            account = db.query(Account).filter(Account.id == tx.account_id).first()
+            acc_name = account.name if account else "未知帳戶"
+            webhook_logger.info(
+                f"[記帳成功] NT$ {tx.amount} ({tx.category}) | 商家: {tx.description} | 帳戶: {acc_name} | App: {payload_dict.get('app')}"
             )
-            raise he
-        except Exception as e:
-            webhook_logger.error(f"[系統異常] 錯誤: {e} | Payload: {payload_dict}", exc_info=True)
-            raise HTTPException(status_code=500, detail=f"記帳處理失敗: {str(e)}")
 
-        # 查詢受影響帳戶最新資訊
-        account = db.query(Account).filter(Account.id == tx.account_id).first()
-        acc_name = account.name if account else "未知帳戶"
-        webhook_logger.info(
-            f"[記帳成功] NT$ {tx.amount} ({tx.category}) | 商家: {tx.description} | 帳戶: {acc_name} | App: {payload_dict.get('app')}"
-        )
-
-        return ApplePayWebhookResponse(
-            status="success",
-            message="Apple Pay 交易已成功自動記帳",
-            transaction_id=tx.id,
-            amount=tx.amount,
-            category=tx.category,
-            account_name=account.name if account else "未知帳戶",
-            account_balance=account.balance if account else 0.0
-        )
+            return ApplePayWebhookResponse(
+                status="success",
+                message="Apple Pay 交易已成功自動記帳",
+                transaction_id=tx.id,
+                amount=tx.amount,
+                category=tx.category,
+                account_name=account.name if account else "未知帳戶",
+                account_balance=account.balance if account else 0.0
+            )
 
 
 @router.get("", response_model=ApplePayWebhookResponse, include_in_schema=False)

@@ -31,6 +31,11 @@ MATCH_STATUS_MISSING = "MISSING_IN_LEDGER"
 
 EXACT_MATCH_MAX_DAYS = 5
 DIFF_MATCH_MAX_DAYS = 3
+STATEMENT_POSTING_BUFFER_DAYS = 2
+DEFAULT_CYCLE_SPAN_DAYS = 30
+FALLBACK_DUE_START_OFFSET_DAYS = 45
+FALLBACK_DUE_END_OFFSET_DAYS = 15
+STATEMENT_CLOSING_GAP_WARNING_DAYS = 7
 
 
 # ==============================================================================
@@ -281,48 +286,105 @@ def find_matching_credit_account(db: Session, bill: Bill, user_id: int) -> Optio
     return None
 
 
-def calculate_default_cycle_range(bill: Bill) -> tuple[date, date]:
-    """計算帳單預設之對帳週期起訖日，確保涵蓋帳單週期、月份與繳款截止日"""
-    candidates_end = []
-    if bill.statement_date:
-        candidates_end.append(bill.statement_date)
-    if bill.due_date:
-        candidates_end.append(bill.due_date)
+def _parse_bill_statement_items(bill: Bill) -> List[Dict[str, Any]]:
+    """單一職責：安全解析帳單內嵌之 AI 逐筆消費明細 JSON。"""
+    raw_json = getattr(bill, "statement_items_json", None)
+    if not raw_json:
+        return []
+    try:
+        parsed = json.loads(raw_json)
+        return parsed if isinstance(parsed, list) else []
+    except Exception:
+        return []
 
-    month_start = None
-    if bill.statement_month and len(bill.statement_month) >= 7:
+
+def resolve_bill_cycle_range(
+    statement_start_date: Optional[date],
+    statement_date: Optional[date],
+    due_date: Optional[date],
+    statement_month: Optional[str],
+    statement_items: Optional[List[Dict[str, Any]]] = None,
+) -> tuple[date, date]:
+    """
+    純商業邏輯：依優先順序精準推算信用卡帳單的「實際消費對帳區間」起訖日（零資料庫相依）。
+    1. 若有明確帳單週期起始日，搭配真實結帳日（排除誤植為繳款截止日）或明細最大日決定結束日。
+    2. 若無起始日但有 AI 明細消費日，取 [最早消費日 - 2天, 最晚消費日 + 2天]（並視結帳日微調）。
+    3. 若僅有真實結帳日（< 繳款截止日），取結帳日前一個月區間。
+    4. 最後依帳單月份或繳款日反推前一期消費月，不再無條件將對帳終點拉長至次月繳款截止日。
+    """
+    item_dates = [
+        d for d in (_parse_any_date(it.get("date")) for it in (statement_items or []))
+        if d is not None
+    ]
+
+    month_start: Optional[date] = None
+    month_end: Optional[date] = None
+    if statement_month and len(str(statement_month)) >= 7:
         try:
-            parts = bill.statement_month.split("-")
+            parts = str(statement_month).split("-")
             y, m = int(parts[0]), int(parts[1])
             month_start = date(y, m, 1)
-            if m == 12:
-                candidates_end.append(date(y + 1, 1, 1) - timedelta(days=1))
-            else:
-                candidates_end.append(date(y, m + 1, 1) - timedelta(days=1))
+            month_end = (date(y + 1, 1, 1) - timedelta(days=1)) if m == 12 else (date(y, m + 1, 1) - timedelta(days=1))
         except Exception:
-            pass
+            month_start = None
+            month_end = None
 
-    if candidates_end:
-        end_d = max(candidates_end)
-    else:
-        end_d = date.today()
+    has_distinct_closing = statement_date is not None and (due_date is None or statement_date != due_date)
 
-    if bill.statement_start_date:
-        start_d = bill.statement_start_date
-    elif bill.statement_date:
-        start_d = bill.statement_date - timedelta(days=30)
-    elif month_start:
-        start_d = month_start
-    elif bill.due_date:
-        start_d = bill.due_date - timedelta(days=45)
-    else:
-        start_d = end_d - timedelta(days=30)
+    # 1. 已明確紀錄帳單起始日
+    if statement_start_date is not None:
+        start_d = statement_start_date
+        if has_distinct_closing and statement_date >= start_d:
+            end_d = statement_date
+        elif statement_date is not None and statement_date >= start_d and (
+            not item_dates or (statement_date - max(item_dates)).days <= STATEMENT_CLOSING_GAP_WARNING_DAYS
+        ):
+            end_d = statement_date
+        elif item_dates and max(item_dates) >= start_d:
+            end_d = max(item_dates) + timedelta(days=STATEMENT_POSTING_BUFFER_DAYS)
+        else:
+            end_d = start_d + timedelta(days=DEFAULT_CYCLE_SPAN_DAYS)
+        return start_d, max(start_d, end_d)
 
-    # 確保月份起始日也能涵蓋進來
-    if month_start and month_start < start_d:
-        start_d = month_start
+    # 2. 無明確起日但有 AI 擷取之逐筆明細日期
+    if item_dates:
+        start_d = min(item_dates) - timedelta(days=STATEMENT_POSTING_BUFFER_DAYS)
+        end_d = max(item_dates) + timedelta(days=STATEMENT_POSTING_BUFFER_DAYS)
+        if has_distinct_closing and statement_date >= max(item_dates) and (statement_date - max(item_dates)).days <= 10:
+            end_d = max(end_d, statement_date)
+        return start_d, max(start_d, end_d)
 
-    return start_d, end_d
+    # 3. 僅有真實結帳日（與繳款截止日不同）
+    if has_distinct_closing:
+        end_d = statement_date
+        start_d = end_d - timedelta(days=DEFAULT_CYCLE_SPAN_DAYS)
+        if month_start and month_start < start_d and (end_d - month_start).days <= 35:
+            start_d = month_start
+        return start_d, end_d
+
+    # 4. 保底：依帳單所屬年月或繳款截止日推算前一個消費週期
+    if month_start and month_end:
+        return month_start, month_end
+
+    if due_date:
+        start_d = due_date - timedelta(days=FALLBACK_DUE_START_OFFSET_DAYS)
+        end_d = due_date - timedelta(days=FALLBACK_DUE_END_OFFSET_DAYS)
+        return start_d, end_d
+
+    today = date.today()
+    return today - timedelta(days=DEFAULT_CYCLE_SPAN_DAYS), today
+
+
+def calculate_default_cycle_range(bill: Bill, statement_items: Optional[List[Dict[str, Any]]] = None) -> tuple[date, date]:
+    """計算帳單預設之對帳週期起訖日（保持原有公開介面簽章向下相容）。"""
+    items = statement_items if statement_items is not None else _parse_bill_statement_items(bill)
+    return resolve_bill_cycle_range(
+        statement_start_date=bill.statement_start_date,
+        statement_date=bill.statement_date,
+        due_date=bill.due_date,
+        statement_month=bill.statement_month,
+        statement_items=items,
+    )
 
 
 def get_bill_reconciliation_overview(
@@ -332,9 +394,10 @@ def get_bill_reconciliation_overview(
     credit_account_id: Optional[int] = None,
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
-    include_all_accounts: bool = False
+    include_all_accounts: bool = False,
+    save_range: bool = False,
 ) -> Dict[str, Any]:
-    """取得特定帳單的對帳總覽與候選交易清單"""
+    """取得特定帳單的對帳總覽與候選交易清單；支援確認並儲存帳單消費日期區間"""
     bill = db.query(Bill).filter(Bill.id == bill_id, Bill.user_id == user_id).first()
     if not bill:
         raise HTTPException(status_code=404, detail="找不到指定帳單")
@@ -349,10 +412,20 @@ def get_bill_reconciliation_overview(
     elif not include_all_accounts:
         target_credit_acc = find_matching_credit_account(db, bill, user_id)
 
-    # 2. 決定對帳日期區間
-    def_start, def_end = calculate_default_cycle_range(bill)
+    # 2. 解析帳單明細並決定對帳消費日期區間
+    raw_stmt_items = _parse_bill_statement_items(bill)
+    def_start, def_end = calculate_default_cycle_range(bill, statement_items=raw_stmt_items)
     cycle_start = start_date or def_start
     cycle_end = end_date or def_end
+
+    if cycle_start > cycle_end:
+        raise HTTPException(status_code=400, detail="對帳消費起始日不可晚於結束日")
+
+    if save_range and (start_date is not None or end_date is not None):
+        bill.statement_start_date = cycle_start
+        bill.statement_date = cycle_end
+        db.commit()
+        db.refresh(bill)
 
     start_dt = datetime.combine(cycle_start, datetime.min.time())
     end_dt = datetime.combine(cycle_end, datetime.max.time())
@@ -404,16 +477,7 @@ def get_bill_reconciliation_overview(
     # 建立帳戶名稱快取
     acc_map = {a.id: a.name for a in db.query(Account).filter(Account.user_id == user_id).all()}
 
-    # 3.5. 若帳單含有 AI 解析之逐筆消費明細，執行智慧自動比對
-    raw_stmt_items: List[Dict[str, Any]] = []
-    if getattr(bill, "statement_items_json", None):
-        try:
-            parsed_stmt = json.loads(bill.statement_items_json)
-            if isinstance(parsed_stmt, list):
-                raw_stmt_items = parsed_stmt
-        except Exception:
-            raw_stmt_items = []
-
+    # 3.5. 使用已解析之 AI 逐筆消費明細，執行智慧自動比對
     ledger_dicts = [
         {
             "id": tx.id,

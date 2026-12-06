@@ -147,10 +147,11 @@ def get_bill_reconciliation(
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
     include_all: bool = False,
+    save_range: bool = False,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """取得特定帳單的月底對帳總覽與候選交易清單"""
+    """取得特定帳單的月底對帳總覽與候選交易清單；save_range=true 時將指定區間保存為該帳單週期"""
     return get_bill_reconciliation_overview(
         db=db,
         bill_id=bill_id,
@@ -158,7 +159,8 @@ def get_bill_reconciliation(
         credit_account_id=credit_account_id,
         start_date=start_date,
         end_date=end_date,
-        include_all_accounts=include_all
+        include_all_accounts=include_all,
+        save_range=save_range,
     )
 
 
@@ -310,6 +312,7 @@ async def parse_document(
         minimum_amount=float(res.get("minimum_amount", 0.0)),
         due_date=res.get("due_date"),
         statement_date=res.get("statement_date"),
+        statement_start_date=res.get("statement_start_date"),
         category=res.get("category"),
         description=res.get("description"),
         notes=res.get("notes"),
@@ -390,6 +393,20 @@ def batch_save_documents(
 
             if doc_type == "CREDIT_CARD_BILL":
                 due_d = parsed_date.date()
+                stmt_d = None
+                if item.statement_date:
+                    try:
+                        stmt_d = datetime.strptime(item.statement_date[:10], "%Y-%m-%d").date()
+                    except Exception:
+                        stmt_d = None
+
+                stmt_start_d = None
+                if item.statement_start_date:
+                    try:
+                        stmt_start_d = datetime.strptime(item.statement_start_date[:10], "%Y-%m-%d").date()
+                    except Exception:
+                        stmt_start_d = None
+
                 stmt_json = None
                 if item.statement_items:
                     stmt_dicts = [
@@ -403,7 +420,8 @@ def batch_save_documents(
                     bank_name=item.bank_or_company or "信用卡",
                     statement_month=item.statement_month,
                     due_date=due_d,
-                    statement_date=due_d,
+                    statement_date=stmt_d,
+                    statement_start_date=stmt_start_d,
                     total_amount=float(item.total_amount),
                     minimum_amount=float(item.minimum_amount or 0.0),
                     status="PENDING",

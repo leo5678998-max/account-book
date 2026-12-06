@@ -764,8 +764,27 @@ final class AppStore: ObservableObject {
 
     // MARK: - Credit Card Statement Verification (Reconciliation Only)
 
-    func fetchBillReconciliation(billId: Int, includeAllAccounts: Bool = false) async throws -> ReconciliationOverview {
-        let query = includeAllAccounts ? "?include_all=true" : ""
+    func fetchBillReconciliation(
+        billId: Int,
+        startDate: String? = nil,
+        endDate: String? = nil,
+        saveRange: Bool = false,
+        includeAllAccounts: Bool = false
+    ) async throws -> ReconciliationOverview {
+        var params: [String] = []
+        if let startDate, !startDate.isEmpty {
+            params.append("start_date=\(startDate)")
+        }
+        if let endDate, !endDate.isEmpty {
+            params.append("end_date=\(endDate)")
+        }
+        if saveRange {
+            params.append("save_range=true")
+        }
+        if includeAllAccounts {
+            params.append("include_all=true")
+        }
+        let query = params.isEmpty ? "" : "?\(params.joined(separator: "&"))"
         return try await APIClient.shared.request("/api/bills/\(billId)/reconciliation\(query)")
     }
 

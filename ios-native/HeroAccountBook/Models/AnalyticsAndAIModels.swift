@@ -156,6 +156,7 @@ struct DocumentParseResponse: Codable {
     let minimum_amount: Double?
     let due_date: String?
     let statement_date: String?
+    let statement_start_date: String?
     let category: String?
     let description: String?
     let notes: String?
@@ -171,6 +172,8 @@ struct BatchApplyItem: Codable {
     let bank_or_company: String?
     let statement_month: String?
     let date: String?
+    let statement_date: String?
+    let statement_start_date: String?
     let category: String?
     let description: String?
     let total_amount: Double

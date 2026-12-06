@@ -258,11 +258,13 @@ def parse_document_with_gemini(
     - 發票/收據：開立日期 / 交易日期。
     - 薪資單：發薪日期 / 入帳日。
 
-11. statement_date: 格式為 "YYYY-MM-DD"。單據開立日或帳單結帳日。
+11. statement_start_date: 格式為 "YYYY-MM-DD"。若為信用卡帳單，請填寫該期帳單「消費／計費週期起始日」（例如帳單上標示之帳單期間起日或上期結帳日隔天；若無明確標示可填 null）。
 
-12. confidence_summary: 簡述辨識成果，說明商家/機構、單據類型、幣別、金額與日期。
+12. statement_date: 格式為 "YYYY-MM-DD"。單據開立日或信用卡「帳單結帳日 / 計費週期截止日」（請注意勿與繳款截止日 due_date 混淆）。
 
-13. statement_items: 若 document_type 為 "CREDIT_CARD_BILL"，請擷取帳單內所有的「逐筆消費與刷退明細清單」(Array of Objects；若非信用卡帳單則回傳空陣列 [])。
+13. confidence_summary: 簡述辨識成果，說明商家/機構、單據類型、幣別、金額與日期。
+
+14. statement_items: 若 document_type 為 "CREDIT_CARD_BILL"，請擷取帳單內所有的「逐筆消費與刷退明細清單」(Array of Objects；若非信用卡帳單則回傳空陣列 [])。
     - 請排除「上期繳款、自動扣繳謝謝您」等還款紀錄，僅保留本期各項新增刷卡消費、分期入帳、手續費與刷退折抵。
     - 每一筆物件格式為：
       {
@@ -351,6 +353,16 @@ def parse_document_with_gemini(
                 data.get("statement_items"),
                 statement_month=data.get("statement_month"),
             )
+            if data.get("statement_start_date"):
+                data["statement_start_date"] = _normalize_statement_item_date(
+                    data.get("statement_start_date"),
+                    statement_month=data.get("statement_month"),
+                )
+            if data.get("statement_date"):
+                data["statement_date"] = _normalize_statement_item_date(
+                    data.get("statement_date"),
+                    statement_month=data.get("statement_month"),
+                )
             return data
 
         except Exception as e:

@@ -14,6 +14,12 @@ struct BillReconciliationSheet: View {
     @State private var isSubmitting: Bool = false
     @State private var errorMessage: String?
 
+    @State private var isEditingPeriod: Bool = false
+    @State private var periodStartDate: Date = Date()
+    @State private var periodEndDate: Date = Date()
+    @State private var hasCustomPeriod: Bool = false
+    @State private var periodErrorText: String?
+
     @State private var showManualQuickAdd = false
     @State private var manualDesc = ""
     @State private var manualAmount = ""
@@ -140,7 +146,7 @@ struct BillReconciliationSheet: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("\(ov.bank_name) \(ov.statement_month ?? "")")
                         .font(.headline.weight(.bold))
-                    Text("截止日：\(ov.due_date) · 對帳區間：\(ov.statement_start_date ?? "") ~ \(ov.statement_end_date ?? "")")
+                    Text("繳款截止日：\(ov.due_date) · 抓取期間內 \(ov.matched_count) 筆帳本紀錄")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
@@ -152,6 +158,52 @@ struct BillReconciliationSheet: View {
                     .background(bill.isPaid ? Color.green.opacity(0.2) : Color.orange.opacity(0.22))
                     .foregroundColor(bill.isPaid ? .green : .orange)
                     .clipShape(Capsule())
+            }
+
+            // 帳單消費日期區間確認與調整列
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label("消費區間：\(ov.statement_start_date ?? "") ~ \(ov.statement_end_date ?? "")", systemImage: "calendar.badge.clock")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(store.palette.secondaryAccent)
+                    Spacer()
+                    Button(isEditingPeriod ? "收起" : "調整區間") {
+                        withAnimation {
+                            periodErrorText = nil
+                            isEditingPeriod.toggle()
+                        }
+                    }
+                    .font(.caption.weight(.bold))
+                    .buttonStyle(.bordered)
+                }
+
+                if isEditingPeriod {
+                    VStack(spacing: 8) {
+                        DatePicker("消費起始日", selection: $periodStartDate, displayedComponents: .date)
+                            .font(.caption)
+                        DatePicker("消費結束日", selection: $periodEndDate, displayedComponents: .date)
+                            .font(.caption)
+
+                        if let pErr = periodErrorText {
+                            Text(pErr)
+                                .font(.caption2)
+                                .foregroundColor(.red)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+
+                        Button {
+                            applyPeriodRange()
+                        } label: {
+                            Label("確認此消費日期區間並重抓帳本明細", systemImage: "arrow.clockwise.circle.fill")
+                                .font(.caption.weight(.bold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .padding(10)
+                    .background(Color.black.opacity(0.22))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
             }
 
             HStack(spacing: 10) {
@@ -499,17 +551,50 @@ struct BillReconciliationSheet: View {
 
     // MARK: - Actions
 
-    private func loadOverview() async {
+    private func loadOverview(startDate: String? = nil, endDate: String? = nil, saveRange: Bool = false) async {
         isLoading = overview == nil
         errorMessage = nil
+        let effectiveStart = startDate ?? (hasCustomPeriod ? Formatters.toAPIDateOnly(periodStartDate) : nil)
+        let effectiveEnd = endDate ?? (hasCustomPeriod ? Formatters.toAPIDateOnly(periodEndDate) : nil)
         do {
-            let fetched = try await store.fetchBillReconciliation(billId: bill.id, includeAllAccounts: includeAllAccounts)
+            let fetched = try await store.fetchBillReconciliation(
+                billId: bill.id,
+                startDate: effectiveStart,
+                endDate: effectiveEnd,
+                saveRange: saveRange,
+                includeAllAccounts: includeAllAccounts
+            )
             overview = fetched
             checkedTxIds = Set(fetched.transactions.filter { $0.is_reconciled }.map { $0.id })
+            if let s = fetched.statement_start_date, let parsedStart = Formatters.parseDate(s) {
+                periodStartDate = parsedStart
+            }
+            if let e = fetched.statement_end_date, let parsedEnd = Formatters.parseDate(e) {
+                periodEndDate = parsedEnd
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
         isLoading = false
+    }
+
+    private func applyPeriodRange() {
+        guard periodStartDate <= periodEndDate else {
+            periodErrorText = "消費起始日不可晚於結束日"
+            return
+        }
+        periodErrorText = nil
+        hasCustomPeriod = true
+        let startStr = Formatters.toAPIDateOnly(periodStartDate)
+        let endStr = Formatters.toAPIDateOnly(periodEndDate)
+        Task {
+            await loadOverview(startDate: startStr, endDate: endStr, saveRange: true)
+            await store.refreshAll(silent: true)
+            withAnimation {
+                isEditingPeriod = false
+            }
+            store.showBanner("已依消費區間 \(startStr) ~ \(endStr) 重新抓取對帳明細")
+        }
     }
 
     private func toggleTransaction(_ txId: Int) {

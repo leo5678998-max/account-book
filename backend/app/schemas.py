@@ -263,6 +263,7 @@ class DocumentParseResponse(BaseModel):
     minimum_amount: float = 0.0
     due_date: Optional[str] = None
     statement_date: Optional[str] = None
+    statement_start_date: Optional[str] = None
     category: Optional[str] = None
     description: Optional[str] = None
     notes: Optional[str] = None
@@ -278,6 +279,8 @@ class BatchApplyItem(BaseModel):
     bank_or_company: Optional[str] = None
     statement_month: Optional[str] = None
     date: Optional[str] = None # YYYY-MM-DD
+    statement_date: Optional[str] = None
+    statement_start_date: Optional[str] = None
     category: Optional[str] = "其他"
     description: Optional[str] = None
     total_amount: float = 0.0

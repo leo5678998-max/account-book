@@ -118,12 +118,14 @@ def sync_bills_from_gmail(db: Session = None, user_id: int = 1):
 
                     due_date_obj = normalize_date(ai_res.get("due_date")) if ai_res.get("due_date") else None
                     stmt_date_obj = normalize_date(ai_res.get("statement_date")) if ai_res.get("statement_date") else None
+                    stmt_start_obj = normalize_date(ai_res.get("statement_start_date")) if ai_res.get("statement_start_date") else None
 
                     stmt_items = ai_res.get("statement_items") or []
                     parse_result = {
                         "bank_name": ai_res.get("bank_or_company") or "信用卡帳單",
                         "statement_month": ai_res.get("statement_month"),
                         "statement_date": stmt_date_obj,
+                        "statement_start_date": stmt_start_obj,
                         "due_date": due_date_obj,
                         "total_amount": float(ai_res.get("total_amount", 0.0)),
                         "minimum_amount": float(ai_res.get("minimum_amount", 0.0)),
@@ -152,6 +154,7 @@ def sync_bills_from_gmail(db: Session = None, user_id: int = 1):
                 bank_name=parse_result.get("bank_name") or "信用卡帳單",
                 statement_month=parse_result.get("statement_month"),
                 statement_date=parse_result.get("statement_date"),
+                statement_start_date=parse_result.get("statement_start_date"),
                 due_date=due_date,
                 total_amount=parse_result.get("total_amount", 0.0),
                 minimum_amount=parse_result.get("minimum_amount", 0.0),

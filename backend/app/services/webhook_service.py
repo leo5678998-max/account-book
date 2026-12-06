@@ -31,6 +31,7 @@ WEBHOOK_TOKEN_SETTING_KEY = "WEBHOOK_TOKEN"
 _webhook_process_lock = threading.RLock()
 _user_locks_registry_guard = threading.Lock()
 _user_webhook_locks: dict[int, threading.RLock] = {}
+_token_webhook_locks: dict[str, threading.RLock] = {}
 
 
 def get_user_webhook_lock(user_id: int) -> threading.RLock:
@@ -41,6 +42,17 @@ def get_user_webhook_lock(user_id: int) -> threading.RLock:
         if lock is None:
             lock = threading.RLock()
             _user_webhook_locks[uid] = lock
+        return lock
+
+
+def get_webhook_token_lock(token_key: Optional[str]) -> threading.RLock:
+    """依請求金鑰取得獨立鎖（保障同一金鑰併發雙推播於查帳前即排隊，不同使用者金鑰互不卡鎖）。"""
+    key = (token_key or "").strip() or "__default_primary__"
+    with _user_locks_registry_guard:
+        lock = _token_webhook_locks.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _token_webhook_locks[key] = lock
         return lock
 
 # 智能自動分類關鍵字規則表 (依先後優先順序比對)

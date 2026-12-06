@@ -23,6 +23,7 @@ from app.services.reconciliation_service import (
     compare_statement_items_with_ledger,
     get_bill_reconciliation_overview,
     quick_add_reconciliation_transaction,
+    resolve_bill_cycle_range,
     verify_bill_without_payment,
     reopen_bill_reconciliation,
 )
@@ -176,6 +177,65 @@ class TestPhase2VerifyOnlyWorkflow(unittest.TestCase):
         # 4. 支援重新開啟核對
         reopen_res = reopen_bill_reconciliation(self.db, bill.id, user_id=1)
         self.assertEqual(reopen_res["bill_status"], BILL_STATUS_PENDING)
+
+    def test_cycle_range_excludes_after_closing_and_saves_custom_range(self):
+        # 情境 A：只有 AI 明細日期、結帳日誤設為次月繳款日時，不應把結帳後到繳款日間的新消費抓進本期對帳
+        stmt_items = [
+            {"item_id": "i1", "date": "2026-10-18", "description": "全聯", "amount": 500.0, "tx_type": "EXPENSE"},
+            {"item_id": "i2", "date": "2026-11-12", "description": "星巴克", "amount": 160.0, "tx_type": "EXPENSE"},
+        ]
+        s1, e1 = resolve_bill_cycle_range(
+            statement_start_date=None,
+            statement_date=date(2026, 12, 3),
+            due_date=date(2026, 12, 3),
+            statement_month="2026-11",
+            statement_items=stmt_items,
+        )
+        self.assertEqual(s1, date(2026, 10, 16))
+        self.assertEqual(e1, date(2026, 11, 14))
+
+        # 情境 B：明確有消費起始與結帳日時，絕不抓取結帳日後～繳款截止日前的下一期消費
+        bill = Bill(
+            user_id=1,
+            bank_name="國泰世華",
+            statement_month="2026-11",
+            statement_start_date=date(2026, 10, 16),
+            statement_date=date(2026, 11, 15),
+            due_date=date(2026, 12, 3),
+            total_amount=500.0,
+            status="PENDING",
+            debit_account_id=self.acc.id,
+        )
+        tx_in_period = Transaction(
+            user_id=1, account_id=self.acc.id, amount=500.0, tx_type="EXPENSE",
+            description="本期消費", date=datetime(2026, 11, 10, 12, 0),
+        )
+        tx_next_period_before_due = Transaction(
+            user_id=1, account_id=self.acc.id, amount=999.0, tx_type="EXPENSE",
+            description="結帳後下期消費", date=datetime(2026, 11, 25, 12, 0),
+        )
+        self.db.add_all([bill, tx_in_period, tx_next_period_before_due])
+        self.db.commit()
+        self.db.refresh(bill)
+
+        ov = get_bill_reconciliation_overview(self.db, bill.id, user_id=1)
+        self.assertEqual(ov["statement_start_date"], date(2026, 10, 16))
+        self.assertEqual(ov["statement_end_date"], date(2026, 11, 15))
+        self.assertEqual([t.id for t in ov["transactions"]], [tx_in_period.id])
+
+        # 情境 C：使用者手動確認並調整消費區間 save_range=True，應持久化新區間並重抓對應明細
+        ov_custom = get_bill_reconciliation_overview(
+            self.db,
+            bill.id,
+            user_id=1,
+            start_date=date(2026, 10, 16),
+            end_date=date(2026, 11, 30),
+            save_range=True,
+        )
+        self.assertEqual(len(ov_custom["transactions"]), 2)
+        self.db.refresh(bill)
+        self.assertEqual(bill.statement_start_date, date(2026, 10, 16))
+        self.assertEqual(bill.statement_date, date(2026, 11, 30))
 
 
 if __name__ == "__main__":

@@ -180,6 +180,14 @@ struct AIScannerSheet: View {
                     }
                 }
 
+                if parsed.document_type.uppercased() == AppConstants.DocumentType.creditCardBill {
+                    let sStart = parsed.statement_start_date ?? "未指定"
+                    let sEnd = parsed.statement_date ?? "未指定"
+                    Text("帳單消費區間：\(sStart) ~ \(sEnd) · 截止日：\(parsed.due_date ?? "無")")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+
                 if !store.accounts.isEmpty {
                     Picker("入帳/扣款帳戶", selection: $selectedAccountId) {
                         ForEach(store.accounts) { acc in
@@ -268,6 +276,8 @@ struct AIScannerSheet: View {
                     bank_or_company: parsed.bank_or_company ?? editableDescription,
                     statement_month: parsed.statement_month,
                     date: parsed.due_date ?? parsed.statement_date ?? Formatters.toAPIDateOnly(Date()),
+                    statement_date: parsed.statement_date,
+                    statement_start_date: parsed.statement_start_date,
                     category: editableCategory,
                     description: editableDescription,
                     total_amount: amount,
