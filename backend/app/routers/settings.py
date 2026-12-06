@@ -16,6 +16,10 @@ from ..services.accounting_service import (
 )
 from ..services.webhook_service import get_or_create_webhook_token
 from ..services.auth_service import get_current_user, is_strict_multi_user_auth_enabled
+from ..services.secret_crypto import (
+    is_masked_or_encrypted_placeholder,
+    mask_secret_value,
+)
 from ..services.integrations.gmail_service import GmailService
 from ..services.integrations.imap_service import ImapService
 from ..services.insurance_service import calculate_insurance_summary
@@ -257,18 +261,26 @@ def get_settings_status(
         show_deductions_in_chart=show_deductions_in_chart,
         labor_health_auto_calc=auto_calc,
         net_salary=net_salary,
-        gemini_api_key=gemini_val,
-        dbs_pdf_password=pwd_val,
-        id_card_password=id_card_val,
+        gemini_api_key=mask_secret_value(gemini_val),
+        dbs_pdf_password=mask_secret_value(pwd_val),
+        id_card_password=mask_secret_value(id_card_val),
         imap_email=imap_email_val,
-        imap_app_password=imap_pwd_val,
+        imap_app_password=mask_secret_value(imap_pwd_val),
         imap_server=imap_server_val,
-        google_client_id=cid_val,
-        google_redirect_uri=uri_val,
+        google_client_id=cid_val if uid == 1 else None,
+        google_redirect_uri=uri_val if uid == 1 else None,
         webhook_token=webhook_tok,
         webhook_url=webhook_path,
         bookkeeping_start_month=bookkeeping_start_month_val
     )
+
+
+def _should_persist_secret_update(raw_val: Optional[str]) -> bool:
+    """單一職責：空值維持既有金鑰，且忽略前端誤傳回來的遮罩或密文占位符。"""
+    if raw_val is None:
+        return False
+    cleaned = raw_val.strip()
+    return bool(cleaned) and not is_masked_or_encrypted_placeholder(cleaned)
 
 
 @router.post("/api/settings")
@@ -278,23 +290,25 @@ def update_settings(
     db: Session = Depends(get_db)
 ):
     uid = current_user.id
-    if settings.google_client_id is not None:
-        save_setting(db, "GOOGLE_CLIENT_ID", settings.google_client_id.strip(), user_id=uid)
-    if settings.google_client_secret is not None and settings.google_client_secret.strip() != "":
-        save_setting(db, "GOOGLE_CLIENT_SECRET", settings.google_client_secret.strip(), user_id=uid)
-    if settings.google_redirect_uri is not None and settings.google_redirect_uri.strip() != "":
-        save_setting(db, "GOOGLE_REDIRECT_URI", settings.google_redirect_uri.strip(), user_id=uid)
+    # 全站 Google OAuth 憑證僅限主管理員 (User ID = 1) 修改
+    if uid == 1:
+        if settings.google_client_id is not None:
+            save_setting(db, "GOOGLE_CLIENT_ID", settings.google_client_id.strip(), user_id=uid)
+        if _should_persist_secret_update(settings.google_client_secret):
+            save_setting(db, "GOOGLE_CLIENT_SECRET", settings.google_client_secret.strip(), user_id=uid)
+        if settings.google_redirect_uri is not None and settings.google_redirect_uri.strip() != "":
+            save_setting(db, "GOOGLE_REDIRECT_URI", settings.google_redirect_uri.strip(), user_id=uid)
     if settings.imap_email is not None:
         save_setting(db, "IMAP_EMAIL", settings.imap_email.strip(), user_id=uid)
-    if settings.imap_app_password is not None:
+    if _should_persist_secret_update(settings.imap_app_password):
         save_setting(db, "IMAP_APP_PASSWORD", settings.imap_app_password.strip(), user_id=uid)
     if settings.imap_server is not None:
         save_setting(db, "IMAP_SERVER", settings.imap_server.strip() or "imap.gmail.com", user_id=uid)
-    if settings.id_card_password is not None:
+    if _should_persist_secret_update(settings.id_card_password):
         save_setting(db, "ID_CARD_PASSWORD", settings.id_card_password.strip(), user_id=uid)
-    if settings.dbs_pdf_password is not None:
+    if _should_persist_secret_update(settings.dbs_pdf_password):
         save_setting(db, "DBS_PDF_PASSWORD", settings.dbs_pdf_password.strip(), user_id=uid)
-    if settings.gemini_api_key is not None:
+    if _should_persist_secret_update(settings.gemini_api_key):
         save_setting(db, "GEMINI_API_KEY", settings.gemini_api_key.strip(), user_id=uid)
     if settings.monthly_salary is not None:
         save_setting(db, "MONTHLY_SALARY", str(settings.monthly_salary), user_id=uid)

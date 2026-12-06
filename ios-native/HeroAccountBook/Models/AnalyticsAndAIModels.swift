@@ -232,6 +232,11 @@ struct CategoriesResponse: Codable {
     let categories: [String]
 }
 
+struct WebhookTokenResponse: Codable {
+    let webhook_token: String
+    let webhook_url: String
+}
+
 struct SettingsStatus: Codable, Equatable {
     var is_google_connected: Bool = false
     var is_imap_configured: Bool = false

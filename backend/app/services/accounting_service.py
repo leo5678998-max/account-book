@@ -7,6 +7,12 @@ from sqlalchemy.orm import Session
 
 from ..models import Account, Transaction, Bill, SystemSetting, User
 from ..schemas import TransactionCreate, TransactionUpdate, SalaryApplyRequest
+from .secret_crypto import (
+    decrypt_secret,
+    encrypt_secret,
+    is_encrypted_setting_key,
+    resolve_settings_encryption_seed,
+)
 
 # ==============================================================================
 # 領域常數定義 (Domain Constants) - 消除魔法字串 (Magic Strings)
@@ -116,37 +122,48 @@ def _rollback_transaction_balance(db: Session, tx: Transaction, user_id: int) ->
 # 公開 API 函式 (Public API Interfaces) - 保持簽章與向下相容 100% 一致
 # ==============================================================================
 def get_setting(db: Session, key: str, default: str = "", user_id: int = 1) -> str:
-    """從資料庫讀取指定使用者的系統設定值，若無則回傳預設值 (user_id=1 相容舊版無前綴 key)"""
+    """從資料庫讀取指定使用者的系統設定值，若屬敏感欄位則自動解密，並相容舊版無前綴明文資料"""
     scoped_key = f"u{user_id}:{key}"
+    raw_val: Optional[str] = None
     item = db.query(SystemSetting).filter(SystemSetting.key == scoped_key).first()
     if item and item.value is not None and item.value != "":
-        return item.value
-
-    # [相容保留 / 潛在 Dead Code] 針對早期 user_id=1 未加 u1: 前綴的舊版資料相容讀取
-    if user_id == 1:
+        raw_val = item.value
+    elif user_id == 1:
+        # [相容保留 / 潛在 Dead Code] 針對早期 user_id=1 未加 u1: 前綴的舊版資料相容讀取
         legacy_item = db.query(SystemSetting).filter(SystemSetting.key == key).first()
         if legacy_item and legacy_item.value is not None and legacy_item.value != "":
-            return legacy_item.value
+            raw_val = legacy_item.value
 
-    return default
+    if raw_val is None:
+        return default
+
+    if is_encrypted_setting_key(key):
+        seed = resolve_settings_encryption_seed(db)
+        return decrypt_secret(raw_val, seed)
+    return raw_val
 
 
 def save_setting(db: Session, key: str, value: str, user_id: int = 1) -> None:
-    """新增或更新指定使用者的系統設定值"""
+    """新增或更新指定使用者的系統設定值；敏感欄位將自動加密儲存"""
+    stored_value = value
+    if value and is_encrypted_setting_key(key):
+        seed = resolve_settings_encryption_seed(db)
+        stored_value = encrypt_secret(value, seed)
+
     scoped_key = f"u{user_id}:{key}"
     item = db.query(SystemSetting).filter(SystemSetting.key == scoped_key).first()
     if not item:
-        item = SystemSetting(key=scoped_key, value=value, user_id=user_id)
+        item = SystemSetting(key=scoped_key, value=stored_value, user_id=user_id)
         db.add(item)
     else:
-        item.value = value
+        item.value = stored_value
         item.user_id = user_id
 
     # [相容保留 / 潛在 Dead Code] 針對早期 user_id=1 的無前綴舊紀錄同步更新
     if user_id == 1:
         legacy_item = db.query(SystemSetting).filter(SystemSetting.key == key).first()
         if legacy_item:
-            legacy_item.value = value
+            legacy_item.value = stored_value
             legacy_item.user_id = 1
 
 

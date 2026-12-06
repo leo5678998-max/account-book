@@ -7,12 +7,21 @@ if sys.platform.startswith('win'):
     except Exception:
         pass
 
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from typing import Optional
 from sqlalchemy.orm import Session
 from apscheduler.schedulers.background import BackgroundScheduler
 from ..core.database import SessionLocal
-from ..models import User, Account, Bill
+from ..models import (
+    User,
+    Account,
+    Bill,
+    Transaction,
+    StockHolding,
+    RecurringExpense,
+    InstallmentPlan,
+    SystemSetting,
+)
 from .accounting_service import get_setting, execute_bill_payment, execute_auto_salary_credits
 from .integrations.gmail_service import GmailService
 from .integrations.imap_service import ImapService
@@ -219,8 +228,42 @@ def execute_auto_debits(db: Session = None, user_id: Optional[int] = None):
             db.close()
 
 
+STALE_GUEST_RETENTION_DAYS = 30
+
+
+def cleanup_stale_guest_users(db: Session, max_age_days: int = STALE_GUEST_RETENTION_DAYS) -> int:
+    """清理超過保留天數且未綁定 Google 的歷史臨時 Guest 訪客帳號及其帳務資料。"""
+    cutoff = datetime.utcnow() - timedelta(days=max_age_days)
+    stale_guests = db.query(User).filter(
+        User.is_guest == True,
+        User.google_sub.is_(None),
+        User.email.is_(None),
+        User.created_at < cutoff,
+    ).all()
+
+    cleaned_count = 0
+    for guest in stale_guests:
+        gid = guest.id
+        if gid == 1:
+            continue
+        db.query(Transaction).filter(Transaction.user_id == gid).delete(synchronize_session=False)
+        db.query(Bill).filter(Bill.user_id == gid).delete(synchronize_session=False)
+        db.query(StockHolding).filter(StockHolding.user_id == gid).delete(synchronize_session=False)
+        db.query(RecurringExpense).filter(RecurringExpense.user_id == gid).delete(synchronize_session=False)
+        db.query(InstallmentPlan).filter(InstallmentPlan.user_id == gid).delete(synchronize_session=False)
+        db.query(Account).filter(Account.user_id == gid).delete(synchronize_session=False)
+        db.query(SystemSetting).filter(SystemSetting.user_id == gid).delete(synchronize_session=False)
+        db.delete(guest)
+        cleaned_count += 1
+
+    if cleaned_count > 0:
+        db.commit()
+        print(f"[Scheduler] 已清理 {cleaned_count} 筆逾期未綁定 Google 之臨時 Guest 帳號")
+    return cleaned_count
+
+
 def scheduled_daily_routine():
-    """每日排程任務：為所有使用者撈取新帳單、執行自動扣款（若已啟用），並更新股票最新現價"""
+    """每日排程任務：為所有使用者撈取新帳單、執行自動扣款（若已啟用），並更新股票最新現價與清理逾期訪客"""
     print(f"[{datetime.now()}] 觸發每日自動巡檢任務...")
     db = SessionLocal()
     try:
@@ -235,6 +278,7 @@ def scheduled_daily_routine():
         execute_auto_salary_credits(db)
         execute_auto_recurring_debits(db)
         refresh_all_stock_prices(db)
+        cleanup_stale_guest_users(db)
     except Exception as e:
         print(f"[Scheduler] 每日巡檢任務發生錯誤: {e}")
     finally:

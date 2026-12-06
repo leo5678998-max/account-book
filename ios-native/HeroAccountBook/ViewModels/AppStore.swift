@@ -674,12 +674,23 @@ final class AppStore: ObservableObject {
         do {
             let _: GenericActionResponse = try await APIClient.shared.requestWithBody("/api/settings", method: "POST", body: req)
             await refreshAll(silent: true)
-            showBanner("雲端系統設定已儲存")
+            showBanner("雲端系統設定已加密儲存")
             return true
         } catch {
             showBanner("儲存設定失敗：\(error.localizedDescription)", isError: true)
         }
         return false
+    }
+
+    func regenerateWebhookToken() async {
+        do {
+            let res: WebhookTokenResponse = try await APIClient.shared.request("/api/webhook/token/regenerate", method: "POST")
+            self.settingsStatus.webhook_token = res.webhook_token
+            self.settingsStatus.webhook_url = res.webhook_url
+            showBanner("已換發新個人 Webhook 金鑰，舊金鑰已立即失效")
+        } catch {
+            showBanner("重設金鑰失敗：\(error.localizedDescription)", isError: true)
+        }
     }
 
     // MARK: - Onboarding & Payment Method Mapping Actions

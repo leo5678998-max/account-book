@@ -129,6 +129,13 @@ struct SettingsSheet: View {
                         .font(.caption.weight(.bold))
                         .disabled(personalURL == nil)
                     }
+
+                    Button(role: .destructive) {
+                        Task { await store.regenerateWebhookToken() }
+                    } label: {
+                        Label("重新產生個人 Webhook 金鑰（使舊網址失效）", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption.weight(.semibold))
+                    }
                 } header: {
                     Text("iOS 捷徑自動化 Webhook")
                 } footer: {
@@ -235,25 +242,68 @@ struct SettingsSheet: View {
                     Text("若您的 Google Cloud OAuth 尚未加入雲端網址，請點上方「複製回調網址」加入 Google Cloud Console 的「已授權的重新導向 URI」。")
                 }
 
-                Section("雲端自動化與 AI 金鑰配置") {
-                    SecureField("Gemini API Key（留空則維持既有金鑰）", text: $geminiKeyInput)
-                    TextField("Gmail 收信信箱 (IMAP)", text: $imapEmailInput)
-                        .keyboardType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                    SecureField("Gmail 16 碼應用程式密碼（留空維持不變）", text: $imapPasswordInput)
-                    SecureField("帳單預設密碼 1：身分證字號（留空維持不變）", text: $idCardPasswordInput)
-                    SecureField("帳單預設密碼 2：特定銀行密碼（選填）", text: $dbsPdfPasswordInput)
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Gemini API Key (自備 BYOK)")
+                                .font(.caption.weight(.semibold))
+                            Spacer()
+                            if store.settingsStatus.has_gemini_api_key {
+                                Text("🔒 已加密 (\(store.settingsStatus.gemini_api_key ?? "****"))")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundColor(.green)
+                            }
+                        }
+                        SecureField("輸入新 Gemini API Key（留空維持既有金鑰）", text: $geminiKeyInput)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Gmail IMAP 信箱與 16 碼應用程式密碼")
+                                .font(.caption.weight(.semibold))
+                            Spacer()
+                            if store.settingsStatus.is_imap_configured {
+                                Text("🔒 已加密保存")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundColor(.green)
+                            }
+                        }
+                        TextField("Gmail 收信信箱 (IMAP)", text: $imapEmailInput)
+                            .keyboardType(.emailAddress)
+                            .textInputAutocapitalization(.never)
+                        SecureField("Gmail 16 碼應用程式密碼（留空維持不變）", text: $imapPasswordInput)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("信用卡帳單預設解密密碼")
+                                .font(.caption.weight(.semibold))
+                            Spacer()
+                            if store.settingsStatus.has_pdf_password {
+                                Text("🔒 已加密保存")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundColor(.green)
+                            }
+                        }
+                        SecureField("帳單預設密碼 1：身分證字號（留空維持不變）", text: $idCardPasswordInput)
+                        SecureField("帳單預設密碼 2：特定銀行密碼（選填）", text: $dbsPdfPasswordInput)
+                    }
+
                     if !store.isExpenseOnlyMode {
                         TextField("基準月薪 (NT$)", text: $monthlySalaryInput)
                             .keyboardType(.numberPad)
                         Toggle("每月發薪日自動入帳薪資", isOn: $autoSalaryIncome)
                     }
 
-                    Button(isSavingSettings ? "同步設定中..." : "儲存雲端排程與金鑰設定") {
+                    Button(isSavingSettings ? "加密同步設定中..." : "儲存雲端排程與金鑰設定") {
                         saveCloudSettings()
                     }
                     .fontWeight(.bold)
                     .disabled(isSavingSettings)
+                } header: {
+                    Text("個人金鑰 (BYOK) 與自動化排程")
+                } footer: {
+                    Text("系統採 BYOK 模式：您的 Gemini API Key、Gmail 16 碼應用程式密碼與帳單解密密碼均以獨立帳戶隔離並加密儲存於雲端，絕不與他人共用。")
                 }
 
                 Section("版本資訊") {
@@ -362,7 +412,14 @@ struct SettingsSheet: View {
         req.auto_salary_income = autoSalaryIncome
 
         Task {
-            _ = await store.updateSettings(req)
+            let ok = await store.updateSettings(req)
+            if ok {
+                geminiKeyInput = ""
+                imapPasswordInput = ""
+                idCardPasswordInput = ""
+                dbsPdfPasswordInput = ""
+                googleClientSecretInput = ""
+            }
             isSavingSettings = false
         }
     }

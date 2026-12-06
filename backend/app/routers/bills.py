@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, date
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
 from sqlalchemy.orm import Session
 
 from ..core.database import get_db
@@ -37,6 +37,12 @@ from ..services.reconciliation_service import (
     reopen_bill_reconciliation,
 )
 from ..services.auth_service import get_current_user
+from ..services.rate_limiter import (
+    AI_MAX_REQUESTS,
+    AI_WINDOW_SECONDS,
+    BUCKET_AI,
+    enforce_rate_limit,
+)
 from ..services.integrations.ai_parser import parse_document_with_gemini
 # [相容保留 / 潛在 Dead Code] 舊版星展本地解析器已停用，單據辨識全面改由純 Gemini AI 辨識
 # from ..services.integrations.dbs_parser import parse_dbs_pdf
@@ -242,12 +248,20 @@ def reopen_bill_check(
 
 @router.post("/api/ai/parse-document", response_model=DocumentParseResponse)
 async def parse_document(
+    request: Request,
     file: UploadFile = File(...),
     password: Optional[str] = Form(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """接收 PDF 或圖片，使用該使用者專屬的 Gemini API Key 自動辨識信用卡帳單或薪資單"""
+    enforce_rate_limit(
+        request,
+        BUCKET_AI,
+        AI_MAX_REQUESTS,
+        AI_WINDOW_SECONDS,
+        extra_key=f"u{current_user.id}",
+    )
     file_bytes = await file.read()
     # 嚴格使用當前登入使用者自己的 Gemini API Key (不與他人共用)
     gemini_key = get_setting(db, "GEMINI_API_KEY", "", user_id=current_user.id).strip()

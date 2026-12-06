@@ -39,6 +39,12 @@ from ..services.google_auth_service import (
     verify_google_id_token_profile,
     verify_signed_oauth_state,
 )
+from ..services.rate_limiter import (
+    AUTH_MAX_REQUESTS,
+    AUTH_WINDOW_SECONDS,
+    BUCKET_AUTH,
+    enforce_rate_limit,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -64,8 +70,9 @@ def get_auth_config(request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/guest", response_model=TokenResponse)
-def login_as_guest(db: Session = Depends(get_db)):
+def login_as_guest(request: Request, db: Session = Depends(get_db)):
     """建立獨立隔離的雲端 Guest 訪客帳本並核發 JWT（日後可透過 Google 綁定直接升級為正式帳號）"""
+    enforce_rate_limit(request, BUCKET_AUTH, AUTH_MAX_REQUESTS, AUTH_WINDOW_SECONDS)
     if not ALLOW_GUEST_LOGIN:
         raise HTTPException(status_code=403, detail="目前系統已關閉 Guest 訪客模式，請使用 Google 帳號登入")
     guest_user, token = create_guest_user_session(db)
@@ -76,8 +83,9 @@ def login_as_guest(db: Session = Depends(get_db)):
 
 
 @router.post("/register", response_model=TokenResponse)
-def register_user(req: UserRegister, db: Session = Depends(get_db)):
+def register_user(req: UserRegister, request: Request, db: Session = Depends(get_db)):
     """註冊新使用者帳號，並初始化獨立的帳本環境"""
+    enforce_rate_limit(request, BUCKET_AUTH, AUTH_MAX_REQUESTS, AUTH_WINDOW_SECONDS)
     if not ALLOW_REGISTRATION:
         raise HTTPException(
             status_code=403,
@@ -126,8 +134,9 @@ def register_user(req: UserRegister, db: Session = Depends(get_db)):
 
 
 @router.post("/login", response_model=TokenResponse)
-def login_user(req: UserLogin, db: Session = Depends(get_db)):
+def login_user(req: UserLogin, request: Request, db: Session = Depends(get_db)):
     """[相容保留 / 潛在 Dead Code] 傳統帳號密碼登入（僅當 ALLOW_PASSWORD_LOGIN=true 時開放，預設僅限 Google OAuth 登入）"""
+    enforce_rate_limit(request, BUCKET_AUTH, AUTH_MAX_REQUESTS, AUTH_WINDOW_SECONDS)
     if not ALLOW_PASSWORD_LOGIN:
         raise HTTPException(status_code=403, detail="目前系統僅開放 Google 帳號登入，密碼登入已停用")
 
@@ -223,6 +232,7 @@ def start_google_login(
     db: Session = Depends(get_db),
 ):
     """啟動 iOS ASWebAuthenticationSession 專用 Google 帳號登入流程"""
+    enforce_rate_limit(request, BUCKET_AUTH, AUTH_MAX_REQUESTS, AUTH_WINDOW_SECONDS)
     client_id, client_secret = get_google_oauth_client_credentials(db)
     if not client_id or not client_secret:
         return RedirectResponse(
@@ -270,6 +280,7 @@ def login_with_google_id_token(
     db: Session = Depends(get_db),
 ):
     """使用經驗證之 Google ID Token 直接登入或綁定帳號"""
+    enforce_rate_limit(request, BUCKET_AUTH, AUTH_MAX_REQUESTS, AUTH_WINDOW_SECONDS)
     client_id, _ = get_google_oauth_client_credentials(db)
     try:
         profile = verify_google_id_token_profile(req.id_token, expected_client_id=client_id)

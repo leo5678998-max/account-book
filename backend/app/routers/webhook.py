@@ -12,6 +12,12 @@ from ..schemas import (
     WebhookTokenResponse,
 )
 from ..services.auth_service import get_current_user, is_strict_multi_user_auth_enabled
+from ..services.rate_limiter import (
+    BUCKET_WEBHOOK,
+    WEBHOOK_MAX_REQUESTS,
+    WEBHOOK_WINDOW_SECONDS,
+    enforce_rate_limit,
+)
 from ..services.webhook_service import (
     get_or_create_webhook_token,
     regenerate_webhook_token,
@@ -96,6 +102,7 @@ def handle_apple_pay_webhook(
     接收 Apple Pay / iOS 捷徑自動化付款事件，驗證金鑰後自動新增交易紀錄並更新帳戶餘額。
     金鑰可置於 Header ('X-Webhook-Token'), Query 參數 ('?token=...'), 或 Body ('token')。
     """
+    enforce_rate_limit(request, BUCKET_WEBHOOK, WEBHOOK_MAX_REQUESTS, WEBHOOK_WINDOW_SECONDS)
     payload_dict = payload.model_dump() if hasattr(payload, "model_dump") else payload.dict()
     resolved_token = _extract_webhook_token(
         request=request,

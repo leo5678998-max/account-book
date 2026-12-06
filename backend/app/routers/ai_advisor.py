@@ -1,12 +1,18 @@
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from ..core.database import get_db
 from ..models import User
 from ..services.auth_service import get_current_user
 from ..services.ai_advisor_service import build_financial_snapshot, generate_financial_advice
+from ..services.rate_limiter import (
+    AI_MAX_REQUESTS,
+    AI_WINDOW_SECONDS,
+    BUCKET_AI,
+    enforce_rate_limit,
+)
 
 router = APIRouter(prefix="/api/ai/advisor", tags=["AI Advisor"])
 
@@ -36,6 +42,7 @@ def get_user_financial_snapshot(
 @router.post("/ask", response_model=AdvisorAdviceResponse)
 def ask_financial_advisor(
     req: AdvisorQuestionRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -44,6 +51,13 @@ def ask_financial_advisor(
     系統將自動結合使用者的真實財務快照進行專業量化分析與建議。
     若開啟 courage_mode，AI 將化身為《膽小狗英雄》中住在閣樓的那台傲嬌毒舌打字老電腦！
     """
+    enforce_rate_limit(
+        request,
+        BUCKET_AI,
+        AI_MAX_REQUESTS,
+        AI_WINDOW_SECONDS,
+        extra_key=f"u{current_user.id}",
+    )
     result = generate_financial_advice(
         db=db,
         user=current_user,

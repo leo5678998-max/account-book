@@ -331,6 +331,8 @@ def run_schema_migrations(engine) -> None:
             db.add(default_user)
             db.commit()
             print("[Migration] 已自動建立預設管理員帳號: admin (預設密碼: admin123)，原有帳務資料已綁定至此帳號")
+        # 確保系統加密/JWT 簽章密鑰於啟動階段即穩定就緒
+        _get_jwt_secret(db)
     except Exception as e:
         print(f"[Migration] 初始化預設使用者警告: {e}")
     finally:
