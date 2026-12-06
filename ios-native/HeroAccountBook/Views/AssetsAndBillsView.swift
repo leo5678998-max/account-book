@@ -465,6 +465,10 @@ struct StockFormSheet: View {
 
     let editingStock: StockHolding?
 
+    init(editingStock: StockHolding? = nil) {
+        self.editingStock = editingStock
+    }
+
     @State private var symbol = ""
     @State private var name = ""
     @State private var sharesText = ""
