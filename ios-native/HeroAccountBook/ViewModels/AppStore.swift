@@ -26,6 +26,11 @@ final class AppStore: ObservableObject {
     @Published var themeStyle: AppConstants.ThemeStyle {
         didSet {
             UserDefaults.standard.set(themeStyle.rawValue, forKey: AppConstants.StorageKeys.themeStyle)
+            let isCourage = (themeStyle == .courage)
+            if courageAdvisorMode != isCourage {
+                courageAdvisorMode = isCourage
+            }
+            syncDefaultAdvisorWelcomeIfUntouched()
         }
     }
 
@@ -152,9 +157,12 @@ final class AppStore: ObservableObject {
 
     init() {
         let savedTheme = UserDefaults.standard.string(forKey: AppConstants.StorageKeys.themeStyle) ?? AppConstants.ThemeStyle.courage.rawValue
-        self.themeStyle = AppConstants.ThemeStyle(rawValue: savedTheme) ?? .courage
+        let resolvedTheme = AppConstants.ThemeStyle(rawValue: savedTheme) ?? .courage
+        self.themeStyle = resolvedTheme
 
-        if UserDefaults.standard.object(forKey: AppConstants.StorageKeys.courageAdvisorMode) != nil {
+        if resolvedTheme == .midnight {
+            self.courageAdvisorMode = false
+        } else if UserDefaults.standard.object(forKey: AppConstants.StorageKeys.courageAdvisorMode) != nil {
             self.courageAdvisorMode = UserDefaults.standard.bool(forKey: AppConstants.StorageKeys.courageAdvisorMode)
         } else {
             self.courageAdvisorMode = true
@@ -176,9 +184,22 @@ final class AppStore: ObservableObject {
         advisorMessages = [
             AdvisorHistoryMessage(
                 role: "assistant",
-                content: "哼！本大爺是閣樓上的全知電腦。你的每一筆存款與亂花錢紀錄都在我的掌握之中，想問什麼財務問題就快敲鍵盤吧，小笨狗！"
+                content: ThemePalette(style: resolvedTheme).advisorWelcomeMessage
             )
         ]
+    }
+
+    private func syncDefaultAdvisorWelcomeIfUntouched() {
+        guard advisorMessages.count == 1, advisorMessages[0].role == "assistant" else { return }
+        let current = advisorMessages[0].content
+        if current == ThemePalette.courageWelcomeMessage || current == ThemePalette.midnightWelcomeMessage {
+            advisorMessages = [
+                AdvisorHistoryMessage(
+                    role: "assistant",
+                    content: palette.advisorWelcomeMessage
+                )
+            ]
+        }
     }
 
     private func loadFromLocalCache() {

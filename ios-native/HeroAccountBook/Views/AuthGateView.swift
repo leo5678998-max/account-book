@@ -19,19 +19,18 @@ struct AuthGateView: View {
                 VStack(spacing: 24) {
                     Spacer(minLength: 20)
 
-                    Image("CourageCash")
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 96, height: 96)
-                        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                                .stroke(store.palette.accent, lineWidth: 2)
-                        )
-                        .shadow(color: store.palette.accent.opacity(0.4), radius: 14, x: 0, y: 6)
+                    ThemeArtworkBadge(
+                        style: store.themeStyle,
+                        courageImageName: "CourageCash",
+                        modernSystemImage: "wallet.pass.fill",
+                        size: 96,
+                        cornerRadius: 26,
+                        showBorder: true
+                    )
+                    .shadow(color: store.palette.accent.opacity(0.4), radius: 14, x: 0, y: 6)
 
                     VStack(spacing: 8) {
-                        Text("英雄記帳")
+                        Text(store.palette.appTitle)
                             .font(.system(size: 30, weight: .bold, design: .rounded))
                         Text("請使用 Google 帳號 (Gmail) 登入或自動建立您的專屬獨立雲端帳本")
                             .font(.subheadline)

@@ -7,7 +7,14 @@ struct TrendsAndAdvisorView: View {
 
     enum SubViewMode: String, CaseIterable {
         case charts = "財務趨勢報表"
-        case advisor = "閣樓老電腦 AI"
+        case advisor = "AI 財務顧問"
+
+        func title(for palette: ThemePalette) -> String {
+            switch self {
+            case .charts: return rawValue
+            case .advisor: return palette.advisorTabTitle
+            }
+        }
     }
 
     @State private var mode: SubViewMode = .charts
@@ -15,18 +22,22 @@ struct TrendsAndAdvisorView: View {
     @State private var questionInput: String = ""
     @State private var isAskingAdvisor = false
 
-    private let quickQuestions = [
-        "幫我毒舌檢視這個月的消費漏洞！",
-        "以我目前的儲蓄率，多久能存到下一桶金？",
-        "評估我的固定開銷佔收入比例是否健康？"
-    ]
+    private var quickQuestions: [String] {
+        [
+            store.palette.isCourageTheme
+                ? "幫我毒舌檢視這個月的消費漏洞！"
+                : "幫我檢視這個月有哪些可優化的支出項目？",
+            "以我目前的儲蓄率，多久能存到下一桶金？",
+            "評估我的固定開銷佔收入比例是否健康？"
+        ]
+    }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("模式", selection: $mode) {
                     ForEach(SubViewMode.allCases, id: \.self) { m in
-                        Text(m.rawValue).tag(m)
+                        Text(m.title(for: store.palette)).tag(m)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -40,7 +51,7 @@ struct TrendsAndAdvisorView: View {
                 }
             }
             .background(store.palette.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle(mode == .charts ? "財務趨勢分析" : "AI 智慧理財顧問")
+            .navigationTitle(mode == .charts ? "財務趨勢分析" : store.palette.advisorTabTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -222,21 +233,25 @@ struct TrendsAndAdvisorView: View {
     private var advisorChatContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Image("CourageComputer")
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                ThemeArtworkBadge(
+                    style: store.themeStyle,
+                    courageImageName: "CourageComputer",
+                    modernSystemImage: "brain.head.profile",
+                    size: 44,
+                    cornerRadius: 10
+                )
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(store.courageAdvisorMode ? "閣樓上的傲嬌毒舌老電腦" : "專業 CFP 財務顧問")
+                    Text(store.palette.advisorHeaderTitle(courageActive: store.courageAdvisorMode))
                         .font(.subheadline.weight(.bold))
                     Text("自動結合您雲端真實淨資產與收支快照量化分析")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
                 Spacer()
-                Toggle("", isOn: $store.courageAdvisorMode)
-                    .labelsHidden()
+                if store.palette.isCourageTheme {
+                    Toggle("", isOn: $store.courageAdvisorMode)
+                        .labelsHidden()
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -282,7 +297,7 @@ struct TrendsAndAdvisorView: View {
                             HStack {
                                 ProgressView()
                                     .padding(.trailing, 6)
-                                Text(store.courageAdvisorMode ? "老電腦正在噼啪敲打鍵盤計算中..." : "正在分析您的財務指標...")
+                                Text(store.palette.advisorLoadingText(courageActive: store.courageAdvisorMode))
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                                 Spacer()

@@ -39,7 +39,7 @@ struct DashboardView: View {
                 .padding(.bottom, 90)
             }
             .background(store.palette.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle("英雄記帳")
+            .navigationTitle(store.palette.appTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
@@ -116,15 +116,14 @@ struct DashboardView: View {
     private var expenseOnlyHeroCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 14) {
-                Image("CourageCash")
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 60, height: 60)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(store.palette.accent.opacity(0.6), lineWidth: 1.5)
-                    )
+                ThemeArtworkBadge(
+                    style: store.themeStyle,
+                    courageImageName: "CourageCash",
+                    modernSystemImage: "chart.pie.fill",
+                    size: 60,
+                    cornerRadius: 16,
+                    showBorder: true
+                )
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("本月累積總支出 (\(store.currentMonthKey))")
@@ -221,15 +220,14 @@ struct DashboardView: View {
     private var heroNetWorthCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 14) {
-                Image("CourageCash")
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 60, height: 60)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(store.palette.accent.opacity(0.6), lineWidth: 1.5)
-                    )
+                ThemeArtworkBadge(
+                    style: store.themeStyle,
+                    courageImageName: "CourageCash",
+                    modernSystemImage: "building.columns.fill",
+                    size: 60,
+                    cornerRadius: 16,
+                    showBorder: true
+                )
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(store.currentUser.map { "\($0.effectiveName) 的總淨資產" } ?? "個人總淨資產")
@@ -496,12 +494,14 @@ struct DashboardView: View {
 
             if store.transactions.isEmpty {
                 VStack(spacing: 10) {
-                    Image("CourageEmptyTx")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(height: 90)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    Text("「咦？英雄找遍了地板，還沒看到交易紀錄！」")
+                    ThemeArtworkBadge(
+                        style: store.themeStyle,
+                        courageImageName: "CourageEmptyTx",
+                        modernSystemImage: "tray",
+                        size: 84,
+                        cornerRadius: 18
+                    )
+                    Text(store.palette.emptyTransactionsText)
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }

@@ -20,12 +20,23 @@ from .accounting_service import (
 )
 from .onboarding_service import (
     SETTING_PAYMENT_METHODS,
-    match_payment_method_account_id,
+    match_payment_method_detail,
 )
 
 # ==============================================================================
 # 領域常數定義 (Domain Constants)
 # ==============================================================================
+KNOWN_BANK_CARD_KEYWORDS = (
+    "國泰世華", "台北富邦", "中國信託", "第一銀行", "中華郵政", "LINE Bank", "LINE Pay",
+    "將來銀行", "遠東商銀", "上海商銀", "合作金庫", "彰化銀行", "臺灣企銀",
+    "國泰", "中信", "台新", "玉山", "星展", "富邦", "渣打", "華南", "郵局",
+    "永豐", "聯邦", "匯豐", "HSBC", "樂天", "凱基", "遠東", "新光", "兆豐",
+    "CUBE", "GoGo", "eco", "DAWHO", "大戶", "吉鶴", "UBear", "COSTCO", "街口",
+)
+
+GENERIC_BANK_STOPWORDS = frozenset({
+    "信用卡", "金融卡", "簽帳卡", "活存", "存款", "帳戶", "銀行", "card", "credit", "debit", "savings",
+})
 WEBHOOK_TOKEN_SETTING_KEY = "WEBHOOK_TOKEN"
 # [相容保留 / 潛在 Dead Code] 舊版全站單一鎖（已升級為依 user_id 獨立鎖定，避免不同使用者互等）
 _webhook_process_lock = threading.RLock()
@@ -261,15 +272,11 @@ def parse_notification_text(text: str, app: Optional[str] = None, title: Optiona
 
     # 3. 提取卡片或帳戶名稱
     card_name = None
-    m_digits = re.search(r'(?:末四碼|卡號(?:末四碼)?|後四碼)[：:\s]*(\d{4})', combined)
+    m_digits = re.search(r'(?:末四碼|卡號(?:末四碼)?|後四碼|尾號|卡片|\*{2,4}|•{2,4})[\s：:()*#\-]*(\d{4})', combined)
     if m_digits:
         card_name = m_digits.group(1)
 
-    known_banks = [
-        "國泰世華", "國泰", "中國信託", "中信", "台新", "玉山", "星展", "富邦", "台北富邦",
-        "渣打", "華南", "郵局", "中華郵政", "永豐", "聯邦", "第一銀行", "兆豐", "新光", "LINE Pay", "街口"
-    ]
-    for b in known_banks:
+    for b in KNOWN_BANK_CARD_KEYWORDS:
         if b.lower() in combined.lower():
             if not card_name:
                 card_name = b
@@ -340,6 +347,88 @@ def find_user_by_webhook_token(db: Session, token: Optional[str]) -> Optional[Us
     return db.query(User).filter(User.id == setting.user_id).first()
 
 
+def match_account_from_content(
+    user_accounts: List[Account],
+    card_name: Optional[str] = None,
+    app_name: Optional[str] = None,
+    raw_text: Optional[str] = None,
+) -> Optional[Account]:
+    """
+    純邏輯：依捷徑傳入之卡片名稱、App 名稱與推播內文（含銀行名、卡別如 CUBE/GoGo、卡號後四碼）
+    從使用者的帳戶清單中精準配對最適合的信用卡／帳戶。
+    """
+    combined = " ".join(
+        str(s).strip().lower()
+        for s in (card_name, app_name, raw_text)
+        if s and str(s).strip()
+    )
+    target_card = (card_name or "").strip().lower()
+    if not combined:
+        return None
+
+    digits_in_content = set(re.findall(r"(?<!\d)\d{4}(?!\d)", f"{target_card} {raw_text or ''}"))
+    best_acc: Optional[Account] = None
+    best_score = 0
+
+    for acc in user_accounts:
+        acc_lower = (acc.name or "").strip().lower()
+        if not acc_lower:
+            continue
+
+        score = 0
+        # 1. 完全名稱吻合
+        if target_card and acc_lower == target_card:
+            score += 500
+
+        # 2. 卡號後四碼精準命中
+        acc_num = (acc.account_number or "").strip()
+        if acc_num:
+            acc_digits = re.findall(r"\d{4}", acc_num)
+            if any(d in digits_in_content for d in acc_digits):
+                score += 400
+
+        # 3. 帳戶名稱與傳入 card_name 雙向包含
+        if target_card and (target_card in acc_lower or acc_lower in target_card):
+            score += 220 + len(acc_lower)
+        elif acc_lower in combined:
+            score += 200 + len(acc_lower)
+
+        # 4. 知名銀行/卡片品牌關鍵字交集（例如同時含「國泰」/「cube」/「星展」/「永續」）
+        matched_keywords = 0
+        for kw in KNOWN_BANK_CARD_KEYWORDS:
+            kw_low = kw.lower()
+            if kw_low in acc_lower and kw_low in combined:
+                matched_keywords += 1
+                score += 120 + len(kw_low)
+
+        # 5. 帳戶名稱切分單詞多詞交集（排除「信用卡/銀行」等通用詞，如「國泰 CUBE」）
+        acc_tokens = [
+            t for t in re.split(r"[\s\-_/()（）]+", acc_lower)
+            if len(t) >= 2 and t not in GENERIC_BANK_STOPWORDS
+        ]
+        for tok in acc_tokens:
+            if tok in combined:
+                score += 80
+
+        if target_card:
+            card_words = [
+                w for w in target_card.split()
+                if len(w) >= 2 and w not in GENERIC_BANK_STOPWORDS
+            ]
+            if len(card_words) > 1 and all(w in acc_lower for w in card_words):
+                score += 150
+
+        # 同分時優先選 CREDIT 信用卡帳戶（解決 Apple Pay / 實體刷卡多卡辨識）
+        if score > 0 and (acc.account_type or "").upper() == "CREDIT":
+            score += 30
+
+        if score > best_score:
+            best_score = score
+            best_acc = acc
+
+    return best_acc
+
+
 def resolve_target_account(
     db: Session,
     user_id: int,
@@ -349,16 +438,14 @@ def resolve_target_account(
 ) -> Account:
     """
     匹配扣款帳戶邏輯：
-    0. 若使用者已設定「支付方式 ↔ 扣款帳戶映射表」，優先依據映射表精準匹配目標扣款帳戶。
-    1. 若提供 card_name，依序以「完全吻合」、「模糊包含」、「卡號後四碼」比對使用者現有帳戶。
-    2. 若未匹配或未提供，優先使用預設信用卡扣款帳戶 (Default Debit Account)。
-    3. 若無預設，選取第一筆 CREDIT 信用卡帳戶或任一帳戶。
-    4. 若該使用者完全無任何帳戶，自動建立預設 Apple Pay 錢包帳戶以保障交易不漏記。
+    1. 若使用者設定的支付方式規則命中「特定銀行／卡片／卡號」（非泛用 Apple Pay / 刷卡），優先使用該專屬規則帳戶。
+    2. 若推播內文或卡名明確帶有特定銀行、卡別（如 CUBE/GoGo/eco）或卡號末四碼，即使錢包為 Apple Pay / 實體刷卡，仍優先配對該張信用卡帳戶。
+    3. 否則才套用命中之泛用支付方式預設帳戶（如一般 Apple Pay / LINE Pay / 實體刷卡設定之預設卡）。
+    4. 最後依序回退至預設信用卡扣款帳戶、第一張 CREDIT 信用卡或第一筆帳戶。
     """
     user_accounts = db.query(Account).filter(Account.user_id == user_id).all()
 
     if not user_accounts:
-        # 使用者尚未建立帳戶時，自動防呆建立預設錢包帳戶
         new_acc = Account(
             user_id=user_id,
             name="Apple Pay 錢包",
@@ -372,52 +459,41 @@ def resolve_target_account(
         db.refresh(new_acc)
         return new_acc
 
-    # 0. 第一優先：比對使用者自訂的「支付方式 ↔ 扣款帳戶映射表」
+    # 1. 檢查使用者自訂的「支付方式 ↔ 扣款帳戶映射表」
+    generic_mapped_acc: Optional[Account] = None
     saved_mappings_json = get_setting(db, SETTING_PAYMENT_METHODS, "", user_id=user_id)
     if saved_mappings_json:
         try:
             mappings = json.loads(saved_mappings_json)
             if isinstance(mappings, list) and mappings:
-                matched_id = match_payment_method_account_id(
+                match_detail = match_payment_method_detail(
                     mappings=mappings,
                     card_or_method_name=card_name,
                     app_name=app_name,
                     raw_text=raw_text,
                 )
-                if matched_id is not None:
-                    mapped_acc = next((a for a in user_accounts if a.id == matched_id), None)
+                if match_detail is not None:
+                    mapped_acc = next((a for a in user_accounts if a.id == int(match_detail["account_id"])), None)
                     if mapped_acc:
-                        return mapped_acc
+                        if not match_detail.get("is_generic_wallet"):
+                            return mapped_acc
+                        generic_mapped_acc = mapped_acc
         except Exception:
             pass
 
-    if card_name and isinstance(card_name, str):
-        target_name = card_name.strip().lower()
-        if target_name:
-            # 1. 完全比對
-            for acc in user_accounts:
-                if acc.name and acc.name.lower() == target_name:
-                    return acc
+    # 2. 針對推播內文與卡號末四碼智慧分辨特定銀行／信用卡（解決 Apple Pay / 實體刷卡擁有多張卡時）
+    content_matched_acc = match_account_from_content(
+        user_accounts=user_accounts,
+        card_name=card_name,
+        app_name=app_name,
+        raw_text=raw_text,
+    )
+    if content_matched_acc is not None:
+        return content_matched_acc
 
-            # 2. 包含比對 (單向包含或多關鍵字比對)
-            for acc in user_accounts:
-                acc_lower = (acc.name or "").lower()
-                if not acc_lower:
-                    continue
-                if target_name in acc_lower or acc_lower in target_name:
-                    return acc
-                # 若 card_name 包含多個單詞 (如 '國泰 CUBE')，檢查是否所有單詞皆包含於帳戶名稱中
-                words = [w for w in target_name.split() if w]
-                if len(words) > 1 and all(w in acc_lower for w in words):
-                    return acc
-
-            # 3. 卡號/帳號後四碼比對 (若 card_name 內含 4 位數字)
-            digits = re.findall(r"\d{4}", target_name)
-            if digits:
-                for d in digits:
-                    for acc in user_accounts:
-                        if acc.account_number and d in acc.account_number:
-                            return acc
+    # 3. 退回泛用錢包規則（如 LINE Pay / Apple Pay / 實體刷卡未附帶具體卡別時的預設卡）
+    if generic_mapped_acc is not None:
+        return generic_mapped_acc
 
     # 4. 回退：使用者預設扣款帳戶
     default_acc = get_default_debit_account(db, user_id=user_id)
@@ -529,7 +605,7 @@ def process_apple_pay_transaction(db: Session, user_id: int, payload: dict) -> T
             user_id=user_id,
             card_name=card_name,
             app_name=payload.get("app"),
-            raw_text=payload.get("text") or payload.get("body"),
+            raw_text=payload.get("text") or payload.get("body") or payload.get("raw_text"),
         )
 
         # 3. 商家與備註處理 (過濾 iOS 隱形字元如 \u2069 Directional Isolate)

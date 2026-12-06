@@ -17,12 +17,24 @@ struct PaymentMethodsManageSheet: View {
             List {
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
-                        Label("支付方式自動連動扣款帳戶", systemImage: "link.badge.plus")
+                        Label("多卡捷徑智慧辨識已啟用", systemImage: "creditcard.and.123")
                             .font(.subheadline.weight(.bold))
                             .foregroundColor(store.palette.secondaryAccent)
-                        Text("設定完成後，無論是在 App 內點選支付方式手動記帳，或是由 iPhone 捷徑推播觸發自動記帳，系統都會自動從對應的綁定帳戶扣款。")
+                        Text("Apple Pay 或實體刷卡若擁有多張信用卡，只要推播／捷徑內文包含銀行名稱、卡名或末四碼（如「國泰」「星展」「1234」），系統會自動優先對應至該信用卡帳戶；您也可在下方替每張卡新增專屬規則。")
                             .font(.caption)
                             .foregroundColor(.secondary)
+
+                        let creditCards = store.accounts.filter { $0.typeEnum == .credit }
+                        if !creditCards.isEmpty {
+                            Button {
+                                generatePerCardRules(from: creditCards)
+                            } label: {
+                                Label("依現有信用卡 (\(creditCards.count) 張) 產生專屬識別規則", systemImage: "wand.and.stars")
+                                    .font(.caption.weight(.bold))
+                            }
+                            .buttonStyle(.bordered)
+                            .padding(.top, 2)
+                        }
                     }
                     .padding(.vertical, 4)
                     .listRowBackground(store.palette.cardBackground)
@@ -199,6 +211,31 @@ struct PaymentMethodsManageSheet: View {
             }
         }
         .presentationDetents([.medium])
+    }
+
+    private func generatePerCardRules(from creditCards: [Account]) {
+        for card in creditCards {
+            let alreadyExists = draftMethods.contains { $0.account_id == card.id && $0.name.contains(card.name) }
+            if alreadyExists { continue }
+
+            var kws: [String] = [card.name.lowercased()]
+            if let num = card.account_number?.trimmingCharacters(in: .whitespacesAndNewlines), !num.isEmpty {
+                kws.append(num)
+            }
+            draftMethods.append(
+                PaymentMethodItem(
+                    id: "pm_card_\(card.id)_\(UUID().uuidString.prefix(4).lowercased())",
+                    name: card.name,
+                    icon: "creditcard.fill",
+                    account_id: card.id,
+                    account_name: card.name,
+                    keywords: kws,
+                    deduct_immediately: true,
+                    is_default: draftMethods.isEmpty
+                )
+            )
+        }
+        store.showBanner("已為未建規則的信用卡補上專屬辨識項目，請確認關鍵字後儲存")
     }
 
     private func setDefault(id: String) {

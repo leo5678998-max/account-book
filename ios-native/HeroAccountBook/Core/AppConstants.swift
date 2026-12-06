@@ -3,7 +3,7 @@ import SwiftUI
 enum AppConstants {
     static let defaultServerURL = "https://hero-account-book-leo.fly.dev"
     static let appDisplayName = "英雄記帳"
-    static let appVersion = "3.5.4 Native"
+    static let appVersion = "3.5.5 Native"
     static let oauthCallbackScheme = "heroaccountbook"
 
     enum StorageKeys {
@@ -220,6 +220,103 @@ struct ThemePalette {
         switch style {
         case .courage: return Color(red: 0.62, green: 0.89, blue: 0.36)
         case .midnight: return Color(red: 0.20, green: 0.83, blue: 0.60)
+        }
+    }
+
+    var isCourageTheme: Bool {
+        style == .courage
+    }
+
+    var appTitle: String {
+        isCourageTheme ? "英雄記帳" : "智慧財務帳本"
+    }
+
+    var advisorTabTitle: String {
+        isCourageTheme ? "閣樓老電腦 AI" : "AI 財務顧問"
+    }
+
+    func advisorHeaderTitle(courageActive: Bool) -> String {
+        (isCourageTheme && courageActive) ? "閣樓上的傲嬌毒舌老電腦" : "專業 CFP 財務顧問"
+    }
+
+    func advisorLoadingText(courageActive: Bool) -> String {
+        (isCourageTheme && courageActive) ? "老電腦正在噼啪敲打鍵盤計算中..." : "正在分析您的財務指標..."
+    }
+
+    static let courageWelcomeMessage = "哼！本大爺是閣樓上的全知電腦。你的每一筆存款與亂花錢紀錄都在我的掌握之中，想問什麼財務問題就快敲鍵盤吧，小笨狗！"
+    static let midnightWelcomeMessage = "您好，我是您的 AI 財務顧問。我已同步您雲端即時的淨資產、收支明細與現金流數據，歡迎隨時提問或點擊上方建議問題進行財務健檢。"
+
+    var advisorWelcomeMessage: String {
+        isCourageTheme ? Self.courageWelcomeMessage : Self.midnightWelcomeMessage
+    }
+
+    var emptyTransactionsText: String {
+        isCourageTheme ? "「咦？英雄找遍了地板，還沒看到交易紀錄！」" : "尚無任何交易紀錄，點擊右上角或下方按鈕即可快速記帳。"
+    }
+
+    var emptyFilteredTransactionsText: String {
+        isCourageTheme ? "「咦？英雄找遍了地板，沒看到符合條件的交易！」" : "沒有符合篩選條件的交易紀錄。"
+    }
+
+    var onboardingWelcomeTitle: String {
+        isCourageTheme ? "歡迎使用英雄記帳" : "歡迎使用智慧財務帳本"
+    }
+
+    var onboardingStep5AdvisorMention: String {
+        isCourageTheme ? "閣樓老電腦顧問" : "AI 財務顧問"
+    }
+
+    var settingsVersionLabel: String {
+        isCourageTheme ? "英雄記帳 iOS 原生版" : "智慧財務帳本 iOS 原生版"
+    }
+}
+
+struct ThemeArtworkBadge: View {
+    let style: AppConstants.ThemeStyle
+    let courageImageName: String
+    let modernSystemImage: String
+    var size: CGFloat = 60
+    var cornerRadius: CGFloat = 16
+    var showBorder: Bool = false
+
+    private var palette: ThemePalette { ThemePalette(style: style) }
+
+    var body: some View {
+        if style == .courage {
+            Image(courageImageName)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(palette.accent.opacity(showBorder ? 0.65 : 0), lineWidth: showBorder ? 1.5 : 0)
+                )
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [palette.accent.opacity(0.28), palette.secondaryAccent.opacity(0.18)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Image(systemName: modernSystemImage)
+                    .font(.system(size: size * 0.42, weight: .semibold))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [palette.accent, palette.secondaryAccent],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            }
+            .frame(width: size, height: size)
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(palette.cardBorder, lineWidth: 1.2)
+            )
         }
     }
 }

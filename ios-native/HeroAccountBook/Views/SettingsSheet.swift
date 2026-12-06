@@ -308,7 +308,7 @@ struct SettingsSheet: View {
 
                 Section("版本資訊") {
                     HStack {
-                        Text("英雄記帳 iOS 原生版")
+                        Text(store.palette.settingsVersionLabel)
                         Spacer()
                         Text(AppConstants.appVersion)
                             .foregroundColor(.secondary)

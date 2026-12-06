@@ -130,11 +130,13 @@ struct AIScannerSheet: View {
 
     private var headerBanner: some View {
         HStack(spacing: 14) {
-            Image("CourageScan")
-                .resizable()
-                .scaledToFill()
-                .frame(width: 64, height: 64)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            ThemeArtworkBadge(
+                style: store.themeStyle,
+                courageImageName: "CourageScan",
+                modernSystemImage: "doc.viewfinder.fill",
+                size: 64,
+                cornerRadius: 16
+            )
             VStack(alignment: .leading, spacing: 4) {
                 Text("Gemini 多模態智慧辨識")
                     .font(.headline)

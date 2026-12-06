@@ -469,6 +469,124 @@ class TestWebhookServiceAndEndpoints(unittest.TestCase):
         self.assertEqual(res["merchant"], "麥當勞")
         self.assertEqual(res["card_name"], "國泰世華 1234")
 
+    def test_multi_card_apple_pay_and_swipe_disambiguation(self):
+        # 使用者擁有多張信用卡（國泰 CUBE 1234、星展 eco 2459）與多個銀行帳戶，且設定了泛用 Apple Pay / 實體刷卡規則
+        import json
+        from app.services.accounting_service import save_setting
+        from app.services.onboarding_service import SETTING_PAYMENT_METHODS
+
+        dbs_card = Account(
+            user_id=1,
+            name="星展 eco 永續卡",
+            account_type="CREDIT",
+            balance=0.0,
+            account_number="2459",
+            is_dbs_default_debit=False,
+        )
+        line_bank_acc = Account(
+            user_id=1,
+            name="玉山銀行帳戶",
+            account_type="CHECKING",
+            balance=30000.0,
+            account_number="7788",
+            is_dbs_default_debit=False,
+        )
+        self.db.add_all([dbs_card, line_bank_acc])
+        self.db.commit()
+        self.db.refresh(dbs_card)
+        self.db.refresh(line_bank_acc)
+
+        payment_methods = [
+            {
+                "id": "pm_applepay",
+                "name": "Apple Pay",
+                "icon": "creditcard.fill",
+                "account_id": self.card_acc.id,  # 預設綁國泰 CUBE
+                "keywords": ["apple pay"],
+                "deduct_immediately": False,
+                "is_default": True,
+            },
+            {
+                "id": "pm_card",
+                "name": "實體刷卡",
+                "icon": "creditcard",
+                "account_id": self.card_acc.id,
+                "keywords": ["刷卡", "信用卡"],
+                "deduct_immediately": False,
+                "is_default": False,
+            },
+            {
+                "id": "pm_linepay",
+                "name": "LINE Pay",
+                "icon": "qrcode.viewfinder",
+                "account_id": line_bank_acc.id,  # 刻意綁定非預設帳戶「玉山銀行帳戶」以驗證規則真正命中
+                "keywords": ["line pay"],
+                "deduct_immediately": True,
+                "is_default": False,
+            },
+        ]
+        save_setting(
+            self.db,
+            SETTING_PAYMENT_METHODS,
+            json.dumps(payment_methods, ensure_ascii=False),
+            user_id=1,
+        )
+        self.db.commit()
+
+        token = get_or_create_webhook_token(self.db, user_id=self.user.id)
+
+        # 1. Apple Pay 捷徑但內文明確寫了「星展 2459」-> 必須自動辨識改扣星展 eco，不應誤入預設國泰 CUBE
+        res_dbs = self.client.post(
+            f"/api/webhook/apple-pay?token={token}",
+            json={
+                "amount": 280,
+                "merchant": "無印良品",
+                "card": "Apple Pay (星展 2459)",
+                "raw_text": "Apple Pay 使用星展 eco 永續卡 **2459 消費 NT$280",
+            },
+        )
+        self.assertEqual(res_dbs.status_code, 200)
+        self.assertEqual(res_dbs.json()["account_name"], "星展 eco 永續卡")
+        tx1 = self.db.query(Transaction).filter(Transaction.id == res_dbs.json()["transaction_id"]).first()
+        self.assertEqual(tx1.account_id, dbs_card.id)
+
+        # 2. 實體刷卡內文提到尾號 2459 -> 即使預設刷卡綁國泰，也應正確扣在星展 eco
+        res_swipe_dbs = self.client.post(
+            f"/?token={token}",
+            json={
+                "app": "Wallet",
+                "text": "實體刷卡消費 卡號尾號 2459 NT$ 520 於 家樂福",
+            },
+        )
+        self.assertEqual(res_swipe_dbs.status_code, 200)
+        self.assertEqual(res_swipe_dbs.json()["account_name"], "星展 eco 永續卡")
+        tx2 = self.db.query(Transaction).filter(Transaction.id == res_swipe_dbs.json()["transaction_id"]).first()
+        self.assertEqual(tx2.account_id, dbs_card.id)
+
+        # 3. 泛用 LINE Pay 無特定卡片資訊 -> 依支付方式設定扣「玉山銀行帳戶」（非預設台新活儲）
+        res_line = self.client.post(
+            f"/api/webhook/apple-pay?token={token}",
+            json={
+                "amount": 135,
+                "merchant": "星巴克",
+                "app": "LINE Pay",
+            },
+        )
+        self.assertEqual(res_line.status_code, 200)
+        self.assertEqual(res_line.json()["account_name"], "玉山銀行帳戶")
+        tx3 = self.db.query(Transaction).filter(Transaction.id == res_line.json()["transaction_id"]).first()
+        self.assertEqual(tx3.account_id, line_bank_acc.id)
+
+        # 4. 泛用 Apple Pay 完全無任何銀行／卡號線索 -> 退回泛用 Apple Pay 設定帳戶 (國泰 CUBE)
+        acc_generic = resolve_target_account(
+            self.db,
+            user_id=1,
+            card_name="Apple Pay",
+            app_name="Apple Pay",
+            raw_text="Apple Pay 交易 NT$ 99",
+        )
+        self.assertEqual(acc_generic.id, self.card_acc.id)
+
 
 if __name__ == "__main__":
     unittest.main()

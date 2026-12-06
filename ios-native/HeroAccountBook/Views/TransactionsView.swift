@@ -15,7 +15,98 @@ struct TransactionsView: View {
     @State private var searchText: String = ""
     @State private var selectedTypeFilter: String = "ALL"
     @State private var selectedMonth: String = "ALL"
+    @State private var expandedDayKeys: Set<String> = [Formatters.toAPIDateOnly(Date())]
     @State private var showAddRecurringSheet = false
+
+    private struct DailyTransactionGroup: Identifiable {
+        let id: String
+        let date: Date
+        let transactions: [Transaction]
+        let expenseTotal: Double
+        let incomeTotal: Double
+
+        var isToday: Bool {
+            Calendar.current.isDateInToday(date)
+        }
+
+        var displayTitle: String {
+            let monthDay = Self.monthDayFormatter.string(from: date)
+            if Calendar.current.isDateInToday(date) {
+                return "今天 · \(monthDay)"
+            }
+            if Calendar.current.isDateInYesterday(date) {
+                return "昨天 · \(monthDay)"
+            }
+            return Self.fullDateWeekdayFormatter.string(from: date)
+        }
+
+        private static let monthDayFormatter: DateFormatter = {
+            let df = DateFormatter()
+            df.locale = Locale(identifier: "zh_TW")
+            df.dateFormat = "MM/dd"
+            return df
+        }()
+
+        private static let fullDateWeekdayFormatter: DateFormatter = {
+            let df = DateFormatter()
+            df.locale = Locale(identifier: "zh_TW")
+            df.dateFormat = "yyyy/MM/dd (E)"
+            return df
+        }()
+    }
+
+    private func dayKey(for tx: Transaction) -> String {
+        if tx.parsedDate != .distantPast {
+            return Formatters.toAPIDateOnly(tx.parsedDate)
+        }
+        return String(tx.date.prefix(10))
+    }
+
+    private var dailyGroups: [DailyTransactionGroup] {
+        let grouped = Dictionary(grouping: filteredTransactions) { dayKey(for: $0) }
+        return grouped.keys.sorted(by: >).map { key in
+            let dayTxs = (grouped[key] ?? []).sorted {
+                if $0.parsedDate != $1.parsedDate {
+                    return $0.parsedDate > $1.parsedDate
+                }
+                return $0.id > $1.id
+            }
+            let representativeDate = dayTxs.first(where: { $0.parsedDate != .distantPast })?.parsedDate ?? .distantPast
+            let exp = dayTxs.filter { $0.typeEnum == .expense }.reduce(0) { $0 + $1.amount }
+            let inc = dayTxs.filter { $0.typeEnum == .income || $0.typeEnum == .refund }.reduce(0) { $0 + $1.amount }
+            return DailyTransactionGroup(
+                id: key,
+                date: representativeDate,
+                transactions: dayTxs,
+                expenseTotal: exp,
+                incomeTotal: inc
+            )
+        }
+    }
+
+    private var allDaysExpanded: Bool {
+        !dailyGroups.isEmpty && dailyGroups.allSatisfy { expandedDayKeys.contains($0.id) }
+    }
+
+    private func toggleDay(_ key: String) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            if expandedDayKeys.contains(key) {
+                expandedDayKeys.remove(key)
+            } else {
+                expandedDayKeys.insert(key)
+            }
+        }
+    }
+
+    private func toggleExpandAll() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            if allDaysExpanded {
+                expandedDayKeys = [Formatters.toAPIDateOnly(Date())]
+            } else {
+                expandedDayKeys = Set(dailyGroups.map(\.id))
+            }
+        }
+    }
 
     private var availableMonths: [String] {
         let months = Set(store.transactions.map { $0.yearMonth }.filter { !$0.isEmpty })
@@ -146,6 +237,19 @@ struct TransactionsView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundColor(AppConstants.TransactionType.income.tintColor)
                     Spacer()
+                    if !dailyGroups.isEmpty {
+                        Button {
+                            toggleExpandAll()
+                        } label: {
+                            Text(allDaysExpanded ? "僅展開今日" : "展開全部")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(store.palette.cardBackground)
+                                .foregroundColor(store.palette.accent)
+                                .clipShape(Capsule())
+                        }
+                    }
                     Text("\(filteredTransactions.count) 筆")
                         .font(.caption)
                         .foregroundColor(.secondary)
@@ -156,12 +260,14 @@ struct TransactionsView: View {
             if filteredTransactions.isEmpty {
                 Spacer()
                 VStack(spacing: 12) {
-                    Image("CourageEmptyTx")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 130, height: 130)
-                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    Text("「咦？英雄找遍了地板，沒看到符合條件的交易！」")
+                    ThemeArtworkBadge(
+                        style: store.themeStyle,
+                        courageImageName: "CourageEmptyTx",
+                        modernSystemImage: "tray",
+                        size: 112,
+                        cornerRadius: 20
+                    )
+                    Text(store.palette.emptyFilteredTransactionsText)
                         .font(.subheadline.weight(.semibold))
                         .multilineTextAlignment(.center)
                     Button("立即新增一筆", action: onAddTransaction)
@@ -175,23 +281,69 @@ struct TransactionsView: View {
                 .padding(24)
                 Spacer()
             } else {
+                let isSearching = !searchText.trimmingCharacters(in: .whitespaces).isEmpty
                 List {
-                    ForEach(filteredTransactions) { tx in
-                        Button {
-                            onEditTransaction(tx)
-                        } label: {
-                            TransactionRowView(
-                                tx: tx,
-                                accountName: store.accountName(for: tx.account_id)
-                            )
-                        }
-                        .listRowBackground(store.palette.cardBackground)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
-                                Task { await store.deleteTransaction(tx) }
-                            } label: {
-                                Label("刪除", systemImage: "trash.fill")
+                    ForEach(dailyGroups) { group in
+                        let isExpanded = isSearching || expandedDayKeys.contains(group.id)
+                        Section {
+                            if isExpanded {
+                                ForEach(group.transactions) { tx in
+                                    Button {
+                                        onEditTransaction(tx)
+                                    } label: {
+                                        TransactionRowView(
+                                            tx: tx,
+                                            accountName: store.accountName(for: tx.account_id)
+                                        )
+                                    }
+                                    .listRowBackground(store.palette.cardBackground)
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                        Button(role: .destructive) {
+                                            Task { await store.deleteTransaction(tx) }
+                                        } label: {
+                                            Label("刪除", systemImage: "trash.fill")
+                                        }
+                                    }
+                                }
                             }
+                        } header: {
+                            Button {
+                                toggleDay(group.id)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundColor(group.isToday ? store.palette.accent : .secondary)
+                                        .frame(width: 12)
+                                    Text(group.displayTitle)
+                                        .font(.caption.weight(.bold))
+                                        .foregroundColor(group.isToday ? store.palette.accent : .white)
+                                    Text("\(group.transactions.count) 筆")
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(store.palette.cardBackground)
+                                        .foregroundColor(.secondary)
+                                        .clipShape(Capsule())
+                                    Spacer()
+                                    HStack(spacing: 6) {
+                                        if group.expenseTotal > 0 {
+                                            Text("-\(Formatters.compactTWD(group.expenseTotal))")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundColor(AppConstants.TransactionType.expense.tintColor)
+                                        }
+                                        if group.incomeTotal > 0 {
+                                            Text("+\(Formatters.compactTWD(group.incomeTotal))")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundColor(AppConstants.TransactionType.income.tintColor)
+                                        }
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .textCase(nil)
                         }
                     }
                 }

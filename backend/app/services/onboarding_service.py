@@ -199,48 +199,43 @@ def sanitize_payment_methods_payload(
     return cleaned_list
 
 
-def match_payment_method_account_id(
+GENERIC_WALLET_KEYWORDS = frozenset({
+    "apple pay", "applepay", "line pay", "linepay", "街口", "jkopay",
+    "刷卡", "信用卡", "實體刷卡", "感應支付", "行動支付", "現金", "cash",
+})
+
+
+def is_generic_wallet_token(token: Optional[str]) -> bool:
+    """純邏輯：判斷命中的支付規則關鍵字是否屬於泛用錢包/通用刷卡字眼（而非特定銀行或卡片）。"""
+    return (token or "").strip().lower() in GENERIC_WALLET_KEYWORDS
+
+
+def match_payment_method_detail(
     mappings: List[Dict[str, Any]],
     card_or_method_name: Optional[str] = None,
     app_name: Optional[str] = None,
-    raw_text: Optional[str] = None
-) -> Optional[int]:
+    raw_text: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
     """
-    純邏輯：根據使用者自訂的「支付方式 ↔ 扣款帳戶映射表」匹配對應扣款帳戶 ID。
-    優先順序：
-    1. 支付方式名稱與傳入之 card_or_method_name 或 app_name 完全相符（不分大小寫）
-    2. 傳入字串包含支付方式名稱或其綁定關鍵字（以匹配字串長度較長者優先，例如 'Apple Pay 國泰' 優先於 'Apple Pay'）
+    純邏輯：從支付方式映射表找出最精準的匹配結果與命中的關鍵字資訊。
+    優先給「特定卡片／銀行／卡號規則」高分，再比較關鍵字長度，最後才是泛用錢包規則（如 Apple Pay、實體刷卡）。
     """
     if not mappings:
         return None
 
-    candidates_exact = [
-        (card_or_method_name or "").strip().lower(),
-        (app_name or "").strip().lower(),
-    ]
-    candidates_exact = [c for c in candidates_exact if c]
-
-    # 1. 完全相等匹配
-    for c in candidates_exact:
-        for m in mappings:
-            m_name = str(m.get("name") or "").strip().lower()
-            if m_name and m_name == c:
-                return int(m["account_id"])
-            for kw in m.get("keywords") or []:
-                if str(kw).strip().lower() == c:
-                    return int(m["account_id"])
-
-    # 2. 關鍵字包含匹配（依命中關鍵字長度降序排列，避免短詞誤搶長詞）
+    candidates_exact = {
+        s.strip().lower()
+        for s in (card_or_method_name, app_name)
+        if s and str(s).strip()
+    }
     combined_haystack = " ".join(
         s.strip().lower()
         for s in (card_or_method_name, app_name, raw_text)
         if s and str(s).strip()
     )
-    if not combined_haystack:
-        return None
 
-    best_account_id: Optional[int] = None
-    best_match_len = 0
+    best_score = -1
+    best_match: Optional[Dict[str, Any]] = None
 
     for m in mappings:
         tokens = [str(m.get("name") or "").strip().lower()]
@@ -248,11 +243,39 @@ def match_payment_method_account_id(
         for tok in tokens:
             if not tok:
                 continue
-            if tok in combined_haystack and len(tok) > best_match_len:
-                best_match_len = len(tok)
-                best_account_id = int(m["account_id"])
+            is_exact = tok in candidates_exact
+            is_in_text = bool(combined_haystack and tok in combined_haystack)
+            if not is_exact and not is_in_text:
+                continue
+            generic = is_generic_wallet_token(tok)
+            score = (0 if generic else 1000) + (100 if is_exact else 0) + len(tok)
+            if score > best_score:
+                best_score = score
+                best_match = {
+                    "account_id": int(m["account_id"]),
+                    "matched_token": tok,
+                    "is_generic_wallet": generic,
+                }
 
-    return best_account_id
+    return best_match
+
+
+def match_payment_method_account_id(
+    mappings: List[Dict[str, Any]],
+    card_or_method_name: Optional[str] = None,
+    app_name: Optional[str] = None,
+    raw_text: Optional[str] = None
+) -> Optional[int]:
+    """
+    純邏輯：根據使用者自訂的「支付方式 ↔ 扣款帳戶映射表」匹配對應扣款帳戶 ID（保持公開簽章向下相容）。
+    """
+    detail = match_payment_method_detail(
+        mappings=mappings,
+        card_or_method_name=card_or_method_name,
+        app_name=app_name,
+        raw_text=raw_text,
+    )
+    return int(detail["account_id"]) if detail else None
 
 
 # ==============================================================================

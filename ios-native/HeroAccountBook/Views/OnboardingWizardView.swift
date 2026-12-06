@@ -75,7 +75,7 @@ struct OnboardingWizardView: View {
                 bottomActionBar
             }
             .background(store.palette.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle("歡迎使用英雄記帳")
+            .navigationTitle(store.palette.onboardingWelcomeTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if store.onboardingCompleted {
@@ -138,11 +138,13 @@ struct OnboardingWizardView: View {
     private var step1ChooseMode: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 14) {
-                Image("CourageCash")
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 58, height: 58)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                ThemeArtworkBadge(
+                    style: store.themeStyle,
+                    courageImageName: "CourageCash",
+                    modernSystemImage: "wallet.pass.fill",
+                    size: 58,
+                    cornerRadius: 16
+                )
                 VStack(alignment: .leading, spacing: 4) {
                     Text("請選擇適合您的記帳方式")
                         .font(.title3.weight(.bold))
@@ -517,7 +519,7 @@ struct OnboardingWizardView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("AI 智慧辨識與自動帳單設定（可選填）")
                     .font(.headline.weight(.bold))
-                Text("預先填好以下資訊，即可一鍵使用「AI 拍發票／帳單明細擷取」、「閣樓老電腦顧問」與「信箱自動收電子帳單」！手邊若暫無金鑰也可直接略過，稍後至右上角設定補填。")
+                Text("預先填好以下資訊，即可一鍵使用「AI 拍發票／帳單明細擷取」、「\(store.palette.onboardingStep5AdvisorMention)」與「信箱自動收電子帳單」！手邊若暫無金鑰也可直接略過，稍後至右上角設定補填。")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }

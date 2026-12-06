@@ -29,11 +29,13 @@ struct TransactionFormSheet: View {
             Form {
                 Section {
                     HStack(spacing: 12) {
-                        Image("CourageManualTx")
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 48, height: 48)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        ThemeArtworkBadge(
+                            style: store.themeStyle,
+                            courageImageName: "CourageManualTx",
+                            modernSystemImage: "square.and.pencil",
+                            size: 48,
+                            cornerRadius: 12
+                        )
                         VStack(alignment: .leading, spacing: 4) {
                             Text(editingTransaction == nil ? "快速記一筆" : "編輯交易紀錄")
                                 .font(.subheadline.weight(.bold))
