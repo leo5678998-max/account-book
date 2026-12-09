@@ -47,6 +47,7 @@ from ..services.integrations.ai_parser import parse_document_with_gemini
 # [相容保留 / 潛在 Dead Code] 舊版星展本地解析器已停用，單據辨識全面改由純 Gemini AI 辨識
 # from ..services.integrations.dbs_parser import parse_dbs_pdf
 from ..services.scheduler import sync_bills_from_gmail, execute_auto_debits
+from ..services.category_memory_service import lookup_learned_category
 
 router = APIRouter(tags=["Bills & Sync"])
 
@@ -301,11 +302,31 @@ async def parse_document(
         )
 
     raw_stmt_items = res.get("statement_items") or []
-    stmt_models = [StatementLineItem(**it) for it in raw_stmt_items if isinstance(it, dict)]
+    stmt_models = []
+    for it in raw_stmt_items:
+        if not isinstance(it, dict):
+            continue
+        item_obj = StatementLineItem(**it)
+        learned_item_cat = lookup_learned_category(db, user_id=current_user.id, description=item_obj.description)
+        if learned_item_cat:
+            item_obj.category = learned_item_cat
+        stmt_models.append(item_obj)
+
+    doc_type_parsed = res.get("document_type", "CREDIT_CARD_BILL")
+    resolved_cat = res.get("category")
+    if doc_type_parsed == "EXPENSE_RECEIPT":
+        learned_doc_cat = lookup_learned_category(
+            db,
+            user_id=current_user.id,
+            description=res.get("description"),
+            merchant=res.get("bank_or_company"),
+        )
+        if learned_doc_cat:
+            resolved_cat = learned_doc_cat
 
     return DocumentParseResponse(
         success=True,
-        document_type=res.get("document_type", "CREDIT_CARD_BILL"),
+        document_type=doc_type_parsed,
         bank_or_company=res.get("bank_or_company", "未知機構"),
         statement_month=res.get("statement_month"),
         total_amount=float(res.get("total_amount", 0.0)),
@@ -313,7 +334,7 @@ async def parse_document(
         due_date=res.get("due_date"),
         statement_date=res.get("statement_date"),
         statement_start_date=res.get("statement_start_date"),
-        category=res.get("category"),
+        category=resolved_cat,
         description=res.get("description"),
         notes=res.get("notes"),
         confidence_summary=res.get("confidence_summary"),
@@ -472,13 +493,24 @@ def batch_save_documents(
                 if item.currency and item.currency != "TWD" and item.original_amount:
                     desc += f" (原幣 {item.currency} {item.original_amount:,.2f})"
 
+                final_cat = item.category or "其他"
+                if final_cat == "其他":
+                    learned_cat = lookup_learned_category(
+                        db,
+                        user_id=current_user.id,
+                        description=desc,
+                        merchant=item.bank_or_company,
+                    )
+                    if learned_cat:
+                        final_cat = learned_cat
+
                 tx = Transaction(
                     user_id=current_user.id,
                     date=parsed_date,
                     amount=float(item.total_amount),
                     tx_type="EXPENSE",
                     account_id=acc.id,
-                    category=item.category or "其他",
+                    category=final_cat,
                     description=desc
                 )
                 db.add(tx)

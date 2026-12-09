@@ -85,12 +85,20 @@ struct AIScannerSheet: View {
                 }
                 .padding(16)
             }
+            .dismissKeyboardOnTapOutside()
             .background(store.palette.backgroundPrimary.ignoresSafeArea())
             .navigationTitle("AI 單據與帳單辨識")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("關閉") { dismiss() }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") {
+                        UIApplication.hideKeyboard()
+                    }
+                    .fontWeight(.bold)
                 }
             }
             .onAppear {

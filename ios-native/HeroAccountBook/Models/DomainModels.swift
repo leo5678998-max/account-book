@@ -380,3 +380,7 @@ struct ImapTestResponse: Codable {
     let success: Bool
     let message: String
 }
+
+struct CategoryRulesResponse: Codable {
+    let rules: [String: String]
+}

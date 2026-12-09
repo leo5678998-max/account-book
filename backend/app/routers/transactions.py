@@ -8,6 +8,7 @@ from ..models import User, Transaction
 from ..schemas import TransactionCreate, TransactionUpdate, TransactionResponse
 from ..services.accounting_service import record_transaction, modify_transaction, remove_transaction
 from ..services.auth_service import get_current_user
+from ..services.category_memory_service import get_learned_category_rules
 
 router = APIRouter(prefix="/api/transactions", tags=["Transactions"])
 
@@ -19,6 +20,15 @@ def get_exchange_rates():
         "base_currency": "TWD",
         "currencies": get_all_supported_currencies_with_rates()
     }
+
+
+@router.get("/category-rules")
+def get_category_memory_rules(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """取得目前使用者歷史修改消費分類所記憶的商家分類對照表"""
+    return {"rules": get_learned_category_rules(db, user_id=current_user.id)}
 
 
 @router.get("", response_model=List[TransactionResponse])

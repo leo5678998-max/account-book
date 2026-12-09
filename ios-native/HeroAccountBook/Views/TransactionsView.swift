@@ -525,6 +525,7 @@ struct AddRecurringExpenseSheet: View {
                     Toggle("到期由雲端排程自動扣款", isOn: $autoDebit)
                 }
             }
+            .dismissKeyboardOnTapOutside()
             .navigationTitle("新增固定開銷")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -533,6 +534,7 @@ struct AddRecurringExpenseSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(isSubmitting ? "儲存中..." : "儲存") {
+                        UIApplication.hideKeyboard()
                         guard let amt = Double(amountText), amt > 0, !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
                         isSubmitting = true
                         Task {
@@ -554,6 +556,10 @@ struct AddRecurringExpenseSheet: View {
                         }
                     }
                     .disabled(isSubmitting || name.trimmingCharacters(in: .whitespaces).isEmpty || (Double(amountText) ?? 0) <= 0)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") { UIApplication.hideKeyboard() }.fontWeight(.bold)
                 }
             }
         }

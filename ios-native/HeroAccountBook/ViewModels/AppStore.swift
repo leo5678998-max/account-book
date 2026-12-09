@@ -11,6 +11,7 @@ final class AppStore: ObservableObject {
     @Published var stockPortfolio: StockPortfolioSummary = StockPortfolioSummary()
     @Published var installments: [InstallmentPlan] = []
     @Published var categories: [String] = AppConstants.defaultCategories
+    @Published var categoryRules: [String: String] = [:]
     @Published var monthlyTrends: MonthlyTrendsResponse?
     @Published var settingsStatus: SettingsStatus = SettingsStatus()
     @Published var currentUser: UserProfile?
@@ -224,6 +225,9 @@ final class AppStore: ObservableObject {
         if let methods = snap.paymentMethods, !methods.isEmpty {
             self.paymentMethods = methods
         }
+        if let cachedRules = snap.categoryRules {
+            self.categoryRules = cachedRules
+        }
     }
 
     private func persistCache() {
@@ -239,7 +243,8 @@ final class AppStore: ObservableObject {
             lastSyncedAt: Formatters.toAPIDateTime(Date()),
             appModeRaw: appMode.rawValue,
             onboardingCompleted: onboardingCompleted,
-            paymentMethods: paymentMethods
+            paymentMethods: paymentMethods,
+            categoryRules: categoryRules
         )
         LocalCacheStore.shared.save(snap)
     }
@@ -297,6 +302,9 @@ final class AppStore: ObservableObject {
             }
             if let catRes: CategoriesResponse = try? await APIClient.shared.request("/api/categories"), !catRes.categories.isEmpty {
                 self.categories = catRes.categories
+            }
+            if let rulesRes: CategoryRulesResponse = try? await APIClient.shared.request("/api/transactions/category-rules") {
+                self.categoryRules = rulesRes.rules
             }
             if let stocks: StockPortfolioSummary = try? await APIClient.shared.request("/api/stocks") {
                 self.stockPortfolio = stocks
@@ -409,6 +417,7 @@ final class AppStore: ObservableObject {
         self.installments = []
         self.monthlyTrends = nil
         self.paymentMethods = []
+        self.categoryRules = [:]
         self.pendingOfflineTransactions = []
         self.onboardingCompleted = false
         self.shouldPresentOnboarding = false
@@ -420,12 +429,74 @@ final class AppStore: ObservableObject {
         showBanner("已切換回預設主帳本連線")
     }
 
+    // MARK: - Category Memory Rules
+
+    private static let ignoredCategoryRuleKeys: Set<String> = [
+        "", "apple pay 快速交易", "未知商店", "一般消費", "手動記帳", "line pay", "apple pay"
+    ]
+
+    private func normalizeCategoryRuleKey(_ raw: String) -> String {
+        let invisibleScalars: Set<UInt32> = [0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069]
+        let strippedInvisible = String(raw.unicodeScalars.filter { !invisibleScalars.contains($0.value) })
+        var clean = strippedInvisible.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.hasPrefix("[退款]") {
+            clean = String(clean.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return clean.components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+            .lowercased()
+    }
+
+    func suggestedCategory(for description: String) -> String? {
+        let norm = normalizeCategoryRuleKey(description)
+        guard !norm.isEmpty, !Self.ignoredCategoryRuleKeys.contains(norm) else { return nil }
+
+        var candidates = [norm]
+        if let dashRange = norm.range(of: " - ") {
+            let head = String(norm[..<dashRange.lowerBound]).trimmingCharacters(in: .whitespaces)
+            if !head.isEmpty && !Self.ignoredCategoryRuleKeys.contains(head) {
+                candidates.append(head)
+            }
+        }
+
+        for cand in candidates {
+            if let exact = categoryRules[cand], !exact.isEmpty {
+                return exact
+            }
+        }
+
+        var bestLen = 0
+        var bestCategory: String?
+        for (ruleKey, cat) in categoryRules where ruleKey.count >= 2 && !Self.ignoredCategoryRuleKeys.contains(ruleKey) && !cat.isEmpty {
+            for cand in candidates where cand.contains(ruleKey) && ruleKey.count > bestLen {
+                bestLen = ruleKey.count
+                bestCategory = cat
+            }
+        }
+        return bestCategory
+    }
+
+    private func recordLocalCategoryRule(description: String?, category: String, txType: String) {
+        guard txType.uppercased() != AppConstants.TransactionType.transfer.rawValue else { return }
+        let norm = normalizeCategoryRuleKey(description ?? "")
+        guard !norm.isEmpty, !Self.ignoredCategoryRuleKeys.contains(norm), !category.isEmpty else { return }
+        categoryRules[norm] = category
+        if let dashRange = norm.range(of: " - ") {
+            let head = String(norm[..<dashRange.lowerBound]).trimmingCharacters(in: .whitespaces)
+            if head.count >= 2 && !Self.ignoredCategoryRuleKeys.contains(head) {
+                categoryRules[head] = category
+            }
+        }
+    }
+
     // MARK: - Transactions CRUD (Offline-Capable)
 
     func saveTransaction(_ req: TransactionCreateRequest, editingId: Int? = nil) async -> Bool {
         do {
             if let txId = editingId, txId > 0 {
                 let _: Transaction = try await APIClient.shared.requestWithBody("/api/transactions/\(txId)", method: "PUT", body: req)
+                recordLocalCategoryRule(description: req.description, category: req.category, txType: req.tx_type)
                 await refreshAll(silent: true)
                 showBanner("交易明細已更新")
                 return true

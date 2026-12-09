@@ -13,6 +13,7 @@ struct CachedAppSnapshot: Codable {
     var appModeRaw: String?
     var onboardingCompleted: Bool?
     var paymentMethods: [PaymentMethodItem]?
+    var categoryRules: [String: String]?
 }
 
 final class LocalCacheStore {

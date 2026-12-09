@@ -22,6 +22,7 @@ from .onboarding_service import (
     SETTING_PAYMENT_METHODS,
     match_payment_method_detail,
 )
+from .category_memory_service import lookup_learned_category
 
 # ==============================================================================
 # 領域常數定義 (Domain Constants)
@@ -621,12 +622,18 @@ def process_apple_pay_transaction(db: Session, user_id: int, payload: dict) -> T
         else:
             description = "Apple Pay 快速交易"
 
-        # 4. 分類智能推導
+        # 4. 分類智能推導（優先套用使用者曾經手動修正記憶的分類，再使用內建關鍵字分類）
         provided_category = str(payload.get("category") or "").strip()
         if provided_category and provided_category != CATEGORY_DEFAULT:
             category = provided_category
         else:
-            category = auto_categorize_merchant(merchant or description)
+            learned_category = lookup_learned_category(
+                db,
+                user_id=user_id,
+                description=description,
+                merchant=merchant,
+            )
+            category = learned_category or auto_categorize_merchant(merchant or description)
 
         # 4.5. 判斷是否為退款/退刷交易 (Refund)
         is_refund = (
@@ -665,7 +672,12 @@ def process_apple_pay_transaction(db: Session, user_id: int, payload: dict) -> T
                 )
                 if is_better_description:
                     recent_duplicate.description = merchant
-                    recent_duplicate.category = category
+                    upgraded_learned = (
+                        None
+                        if (provided_category and provided_category != CATEGORY_DEFAULT)
+                        else lookup_learned_category(db, user_id=user_id, description=merchant, merchant=merchant)
+                    )
+                    recent_duplicate.category = upgraded_learned or category
                     updated = True
 
             # 若新通知匹配到了更具體的專屬卡片/銀行帳戶（例如新通知來自 星展Card+，而舊紀錄只是預設錢包/現金），升級扣款帳戶並重算餘額

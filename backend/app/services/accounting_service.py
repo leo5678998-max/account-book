@@ -288,6 +288,7 @@ def modify_transaction(
         )
 
     # 4. 更新交易紀錄欄位
+    old_category = tx.category
     tx.amount = new_amount
     tx.currency = currency
     tx.original_amount = orig_amount
@@ -301,6 +302,17 @@ def modify_transaction(
     if tx_in.date:
         tx.date = tx_in.date
     tx.affects_balance = new_affects_balance
+
+    # 5. 若使用者針對特定消費修改了分類，記憶該商家／說明與分類對應供日後自動套用
+    if tx_in.tx_type != TX_TYPE_TRANSFER and tx.category != old_category:
+        from .category_memory_service import learn_category_for_description
+
+        learn_category_for_description(
+            db,
+            user_id=user_id,
+            description=tx.description,
+            category=tx.category,
+        )
 
     db.commit()
     db.refresh(tx)

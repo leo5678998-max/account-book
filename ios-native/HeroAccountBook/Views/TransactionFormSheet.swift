@@ -16,6 +16,15 @@ struct TransactionFormSheet: View {
     @State private var descriptionText: String = ""
     @State private var txDate: Date = Date()
     @State private var isSaving: Bool = false
+    @State private var hasManuallySelectedCategory: Bool = false
+    @State private var isAutoUpdatingCategory: Bool = false
+    @State private var learnedCategoryHint: String? = nil
+
+    private enum FocusField: Hashable {
+        case amount
+        case description
+    }
+    @FocusState private var focusedField: FocusField?
 
     private var availableTypes: [AppConstants.TransactionType] {
         if store.isExpenseOnlyMode {
@@ -65,6 +74,7 @@ struct TransactionFormSheet: View {
 
                         TextField("輸入金額", text: $amountText)
                             .keyboardType(.decimalPad)
+                            .focused($focusedField, equals: .amount)
                             .font(.system(size: 24, weight: .bold, design: .rounded))
                             .multilineTextAlignment(.trailing)
                     }
@@ -129,14 +139,39 @@ struct TransactionFormSheet: View {
                                 Label(cat, systemImage: AppConstants.categoryIcon(for: cat)).tag(cat)
                             }
                         }
+                        .onChange(of: category) { _ in
+                            if !isAutoUpdatingCategory {
+                                hasManuallySelectedCategory = true
+                                learnedCategoryHint = nil
+                            }
+                        }
                     }
                 }
 
                 Section("說明與時間") {
                     TextField("商家或備註（例如：星巴克、全聯、7-11）", text: $descriptionText)
+                        .focused($focusedField, equals: .description)
+                        .onChange(of: descriptionText) { newValue in
+                            guard editingTransaction == nil, txType != .transfer, !hasManuallySelectedCategory else { return }
+                            if let suggested = store.suggestedCategory(for: newValue),
+                               store.categories.contains(suggested) {
+                                isAutoUpdatingCategory = true
+                                category = suggested
+                                isAutoUpdatingCategory = false
+                                learnedCategoryHint = "已依過往修改記憶套用「\(suggested)」"
+                            } else {
+                                learnedCategoryHint = nil
+                            }
+                        }
+                    if let hint = learnedCategoryHint {
+                        Label(hint, systemImage: "sparkles")
+                            .font(.caption2)
+                            .foregroundColor(store.palette.secondaryAccent)
+                    }
                     DatePicker("交易時間", selection: $txDate, displayedComponents: [.date, .hourAndMinute])
                 }
             }
+            .dismissKeyboardOnTapOutside()
             .navigationTitle(editingTransaction == nil ? "新增記帳" : "修改記帳")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -145,10 +180,20 @@ struct TransactionFormSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(isSaving ? "儲存中..." : "儲存") {
+                        focusedField = nil
+                        UIApplication.hideKeyboard()
                         submit()
                     }
                     .fontWeight(.bold)
                     .disabled(isSaving || (Double(amountText) ?? 0) <= 0 || store.accounts.isEmpty)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") {
+                        focusedField = nil
+                        UIApplication.hideKeyboard()
+                    }
+                    .fontWeight(.bold)
                 }
             }
             .onAppear {
@@ -158,7 +203,11 @@ struct TransactionFormSheet: View {
     }
 
     private func populateInitialState() {
+        isAutoUpdatingCategory = true
+        defer { isAutoUpdatingCategory = false }
+        learnedCategoryHint = nil
         if let tx = editingTransaction {
+            hasManuallySelectedCategory = true
             txType = tx.typeEnum
             amountText = String(format: "%.0f", tx.amount)
             currency = tx.currency ?? "TWD"

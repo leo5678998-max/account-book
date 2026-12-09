@@ -409,6 +409,7 @@ struct AccountFormSheet: View {
                     Toggle("設為信用卡帳單預設扣款帳戶", isOn: $isDefaultDebit)
                 }
             }
+            .dismissKeyboardOnTapOutside()
             .navigationTitle(editingAccount == nil ? "新增帳戶" : "編輯帳戶")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -417,6 +418,7 @@ struct AccountFormSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("儲存") {
+                        UIApplication.hideKeyboard()
                         let bal = Double(balanceText) ?? 0
                         isSaving = true
                         Task {
@@ -449,6 +451,10 @@ struct AccountFormSheet: View {
                         }
                     }
                     .disabled(isSaving || name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") { UIApplication.hideKeyboard() }.fontWeight(.bold)
                 }
             }
             .onAppear {
@@ -500,6 +506,7 @@ struct StockFormSheet: View {
                     TextField("備註（選填）", text: $notes)
                 }
             }
+            .dismissKeyboardOnTapOutside()
             .navigationTitle(editingStock == nil ? "新增股票持股" : "編輯股票持股")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -508,6 +515,7 @@ struct StockFormSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("儲存") {
+                        UIApplication.hideKeyboard()
                         let normalizedShares = sharesText.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)
                         let normalizedCost = costPriceText.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)
                         guard let sh = Double(normalizedShares), sh > 0,
@@ -547,6 +555,10 @@ struct StockFormSheet: View {
                         }
                     }
                     .disabled(isSaving || symbol.trimmingCharacters(in: .whitespaces).isEmpty || (Double(sharesText.replacingOccurrences(of: ",", with: "")) ?? 0) <= 0)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") { UIApplication.hideKeyboard() }.fontWeight(.bold)
                 }
             }
             .onAppear {
