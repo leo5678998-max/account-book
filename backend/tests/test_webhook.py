@@ -587,6 +587,62 @@ class TestWebhookServiceAndEndpoints(unittest.TestCase):
         )
         self.assertEqual(acc_generic.id, self.card_acc.id)
 
+    def test_income_keyword_in_notification_triggers_income_tx(self):
+        # 1. 純文字解析「入帳」關鍵字與無貨幣符號金額
+        parsed_sal = parse_notification_text("台新 Richart 薪資入帳 80,000", app="Richart", title="入帳通知")
+        self.assertTrue(parsed_sal["is_income"])
+        self.assertFalse(parsed_sal["is_refund"])
+        self.assertEqual(parsed_sal["amount"], 80000.0)
+
+        parsed_exp = parse_notification_text("您已於 星巴克 消費 NT$ 135", app="LINE Pay")
+        self.assertFalse(parsed_exp["is_income"])
+
+        # 2. Webhook 推播內含「台新」+「入帳」：即使使用者另有「台新」信用卡也應入帳至「台新活儲」並增加餘額
+        taishin_card = Account(
+            user_id=1,
+            name="台新 GoGo 信用卡",
+            account_type="CREDIT",
+            balance=0.0,
+            account_number="9988",
+            is_dbs_default_debit=False,
+        )
+        self.db.add(taishin_card)
+        self.db.commit()
+        self.db.refresh(taishin_card)
+
+        token = get_or_create_webhook_token(self.db, user_id=self.user.id)
+        initial_bal = self.savings_acc.balance
+
+        res1 = self.client.post(
+            f"/api/webhook/apple-pay?token={token}",
+            json={
+                "app": "台新 Richart",
+                "title": "活存帳戶入帳通知",
+                "text": "台新帳戶轉帳入帳 NT$ 12,500 元，摘要：股息發放",
+            },
+        )
+        self.assertEqual(res1.status_code, 200)
+        data1 = res1.json()
+        self.assertEqual(data1["account_name"], "台新活儲")
+        self.assertEqual(data1["account_balance"], initial_bal + 12500.0)
+        tx1 = self.db.query(Transaction).filter(Transaction.id == data1["transaction_id"]).first()
+        self.assertEqual(tx1.tx_type, "INCOME")
+
+        # 3. 薪資入帳通知（不帶 NT$ / 元）：應為 INCOME 且自動歸類「薪資收入」
+        res2 = self.client.post(
+            f"/api/webhook/apple-pay?token={token}",
+            json={
+                "merchant": "公司薪資入帳",
+                "amount": 55000,
+            },
+        )
+        self.assertEqual(res2.status_code, 200)
+        data2 = res2.json()
+        self.assertEqual(data2["category"], "薪資收入")
+        self.assertEqual(data2["account_balance"], initial_bal + 12500.0 + 55000.0)
+        tx2 = self.db.query(Transaction).filter(Transaction.id == data2["transaction_id"]).first()
+        self.assertEqual(tx2.tx_type, "INCOME")
+
 
 if __name__ == "__main__":
     unittest.main()

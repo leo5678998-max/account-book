@@ -17,7 +17,9 @@ struct TransactionFormSheet: View {
     @State private var txDate: Date = Date()
     @State private var isSaving: Bool = false
     @State private var hasManuallySelectedCategory: Bool = false
+    @State private var hasManuallySelectedTxType: Bool = false
     @State private var isAutoUpdatingCategory: Bool = false
+    @State private var isAutoUpdatingTxType: Bool = false
     @State private var learnedCategoryHint: String? = nil
 
     private enum FocusField: Hashable {
@@ -62,6 +64,11 @@ struct TransactionFormSheet: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    .onChange(of: txType) { _ in
+                        if !isAutoUpdatingTxType {
+                            hasManuallySelectedTxType = true
+                        }
+                    }
 
                     HStack {
                         Picker("幣別", selection: $currency) {
@@ -152,13 +159,25 @@ struct TransactionFormSheet: View {
                     TextField("商家或備註（例如：星巴克、全聯、7-11）", text: $descriptionText)
                         .focused($focusedField, equals: .description)
                         .onChange(of: descriptionText) { newValue in
-                            guard editingTransaction == nil, txType != .transfer, !hasManuallySelectedCategory else { return }
+                            guard editingTransaction == nil else { return }
+                            if !hasManuallySelectedTxType && newValue.contains("入帳") && availableTypes.contains(.income) {
+                                isAutoUpdatingTxType = true
+                                txType = .income
+                                isAutoUpdatingTxType = false
+                            }
+                            guard txType != .transfer, !hasManuallySelectedCategory else { return }
                             if let suggested = store.suggestedCategory(for: newValue),
                                store.categories.contains(suggested) {
                                 isAutoUpdatingCategory = true
                                 category = suggested
                                 isAutoUpdatingCategory = false
                                 learnedCategoryHint = "已依過往修改記憶套用「\(suggested)」"
+                            } else if newValue.contains("入帳") && (newValue.contains("薪資") || newValue.contains("薪水")),
+                                      store.categories.contains("薪資收入") {
+                                isAutoUpdatingCategory = true
+                                category = "薪資收入"
+                                isAutoUpdatingCategory = false
+                                learnedCategoryHint = nil
                             } else {
                                 learnedCategoryHint = nil
                             }
@@ -204,10 +223,15 @@ struct TransactionFormSheet: View {
 
     private func populateInitialState() {
         isAutoUpdatingCategory = true
-        defer { isAutoUpdatingCategory = false }
+        isAutoUpdatingTxType = true
+        defer {
+            isAutoUpdatingCategory = false
+            isAutoUpdatingTxType = false
+        }
         learnedCategoryHint = nil
         if let tx = editingTransaction {
             hasManuallySelectedCategory = true
+            hasManuallySelectedTxType = true
             txType = tx.typeEnum
             amountText = String(format: "%.0f", tx.amount)
             currency = tx.currency ?? "TWD"

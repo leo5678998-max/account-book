@@ -15,8 +15,10 @@ from .accounting_service import (
     get_default_debit_account,
     record_transaction,
     TX_TYPE_EXPENSE,
+    TX_TYPE_INCOME,
     TX_TYPE_REFUND,
     CATEGORY_DEFAULT,
+    CATEGORY_SALARY,
 )
 from .onboarding_service import (
     SETTING_PAYMENT_METHODS,
@@ -38,7 +40,19 @@ KNOWN_BANK_CARD_KEYWORDS = (
 GENERIC_BANK_STOPWORDS = frozenset({
     "信用卡", "金融卡", "簽帳卡", "活存", "存款", "帳戶", "銀行", "card", "credit", "debit", "savings",
 })
+INCOME_KEYWORDS = ("入帳",)
+REFUND_KEYWORDS = ("退款", "退刷", "刷退", "沖正", "取消交易", "退貨")
+SALARY_INCOME_KEYWORDS = ("薪資", "薪水", "月薪", "發薪")
+INCOME_DEFAULT_DESCRIPTION = "銀行入帳 / 收入"
 WEBHOOK_TOKEN_SETTING_KEY = "WEBHOOK_TOKEN"
+
+
+def contains_income_keyword(*texts: Optional[str]) -> bool:
+    """純邏輯：檢查推播或消費內文是否包含「入帳」關鍵字。"""
+    for txt in texts:
+        if txt and any(kw in str(txt) for kw in INCOME_KEYWORDS):
+            return True
+    return False
 # [相容保留 / 潛在 Dead Code] 舊版全站單一鎖（已升級為依 user_id 獨立鎖定，避免不同使用者互等）
 _webhook_process_lock = threading.RLock()
 _user_locks_registry_guard = threading.Lock()
@@ -230,8 +244,8 @@ def parse_notification_text(text: str, app: Optional[str] = None, title: Optiona
         # 模式 B: 數字 + 元/TWD (例如: 85元, 150 元)
         m_amt = re.search(r'([0-9,]+(?:\.[0-9]+)?)\s*(?:元|TWD|NTD)', combined, re.IGNORECASE)
     if not m_amt:
-        # 模式 C: 消費/扣款/付款/刷卡/金額 後方跟隨之金額數值
-        m_amt = re.search(r'(?:消費|扣款|付款|刷卡|金額|交易)[^\d\r\n]{0,8}([0-9,]+(?:\.[0-9]+)?)', combined)
+        # 模式 C: 消費/扣款/付款/刷卡/金額/入帳 後方跟隨之金額數值
+        m_amt = re.search(r'(?:消費|扣款|付款|刷卡|金額|交易|入帳|存入|匯入|轉入)[^\d\r\n]{0,8}([0-9,]+(?:\.[0-9]+)?)', combined)
 
     if m_amt:
         raw_val = m_amt.group(1).replace(",", "").strip()
@@ -288,15 +302,16 @@ def parse_notification_text(text: str, app: Optional[str] = None, title: Optiona
     if not card_name and raw_app:
         card_name = raw_app.strip()
 
-    # 4. 判斷是否為退款/退刷通知
-    REFUND_KEYWORDS = ["退款", "退刷", "刷退", "沖正", "取消交易", "退貨"]
-    is_refund = any(kw in combined for kw in REFUND_KEYWORDS)
+    # 4. 判斷是否為入帳(收入)或退款/退刷通知
+    is_income = contains_income_keyword(combined)
+    is_refund = (not is_income) and any(kw in combined for kw in REFUND_KEYWORDS)
 
     return {
         "amount": amount,
         "merchant": merchant,
         "card_name": card_name,
-        "is_refund": is_refund
+        "is_income": is_income,
+        "is_refund": is_refund,
     }
 
 
@@ -353,6 +368,7 @@ def match_account_from_content(
     card_name: Optional[str] = None,
     app_name: Optional[str] = None,
     raw_text: Optional[str] = None,
+    prefer_credit: bool = True,
 ) -> Optional[Account]:
     """
     純邏輯：依捷徑傳入之卡片名稱、App 名稱與推播內文（含銀行名、卡別如 CUBE/GoGo、卡號後四碼）
@@ -419,9 +435,13 @@ def match_account_from_content(
             if len(card_words) > 1 and all(w in acc_lower for w in card_words):
                 score += 150
 
-        # 同分時優先選 CREDIT 信用卡帳戶（解決 Apple Pay / 實體刷卡多卡辨識）
-        if score > 0 and (acc.account_type or "").upper() == "CREDIT":
-            score += 30
+        # 同分/同銀行時依交易屬性加權（一般刷卡優先 CREDIT 信用卡；入帳收入強烈優先活存/現金而非信用卡）
+        acc_type = (acc.account_type or "").upper()
+        if score > 0:
+            if prefer_credit and acc_type == "CREDIT":
+                score += 30
+            elif not prefer_credit and acc_type != "CREDIT":
+                score += 150
 
         if score > best_score:
             best_score = score
@@ -436,6 +456,7 @@ def resolve_target_account(
     card_name: Optional[str] = None,
     app_name: Optional[str] = None,
     raw_text: Optional[str] = None,
+    prefer_credit: bool = True,
 ) -> Account:
     """
     匹配扣款帳戶邏輯：
@@ -488,6 +509,7 @@ def resolve_target_account(
         card_name=card_name,
         app_name=app_name,
         raw_text=raw_text,
+        prefer_credit=prefer_credit,
     )
     if content_matched_acc is not None:
         return content_matched_acc
@@ -533,6 +555,8 @@ def normalize_apple_pay_payload(payload: dict, db: Session, user_id: int) -> dic
             cleaned["merchant"] = parsed["merchant"]
         if not cleaned.get("card_name") and parsed.get("card_name"):
             cleaned["card_name"] = parsed["card_name"]
+        if parsed.get("is_income"):
+            cleaned["is_income"] = True
         if parsed.get("is_refund"):
             cleaned["is_refund"] = True
 
@@ -594,6 +618,23 @@ def process_apple_pay_transaction(db: Session, user_id: int, payload: dict) -> T
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+        # 1.5. 判斷交易類型（只要內文含「入帳」即歸類為 INCOME 收入）
+        raw_text_candidate = payload.get("text") or payload.get("body") or payload.get("raw_text")
+        is_income = (
+            payload.get("tx_type") == TX_TYPE_INCOME
+            or payload.get("is_income") is True
+            or contains_income_keyword(
+                payload.get("text"),
+                payload.get("body"),
+                payload.get("message"),
+                payload.get("raw_text"),
+                payload.get("title"),
+                payload.get("merchant"),
+                payload.get("note"),
+                payload.get("notes"),
+            )
+        )
+
         # 2. 帳戶匹配 (支援 card_name / payment_method 與使用者自訂支付方式映射表)
         card_name = (
             payload.get("payment_method")
@@ -606,7 +647,8 @@ def process_apple_pay_transaction(db: Session, user_id: int, payload: dict) -> T
             user_id=user_id,
             card_name=card_name,
             app_name=payload.get("app"),
-            raw_text=payload.get("text") or payload.get("body") or payload.get("raw_text"),
+            raw_text=raw_text_candidate,
+            prefer_credit=not is_income,
         )
 
         # 3. 商家與備註處理 (過濾 iOS 隱形字元如 \u2069 Directional Isolate)
@@ -620,7 +662,7 @@ def process_apple_pay_transaction(db: Session, user_id: int, payload: dict) -> T
         elif note:
             description = note
         else:
-            description = "Apple Pay 快速交易"
+            description = INCOME_DEFAULT_DESCRIPTION if is_income else "Apple Pay 快速交易"
 
         # 4. 分類智能推導（優先套用使用者曾經手動修正記憶的分類，再使用內建關鍵字分類）
         provided_category = str(payload.get("category") or "").strip()
@@ -633,14 +675,28 @@ def process_apple_pay_transaction(db: Session, user_id: int, payload: dict) -> T
                 description=description,
                 merchant=merchant,
             )
-            category = learned_category or auto_categorize_merchant(merchant or description)
+            if learned_category:
+                category = learned_category
+            elif is_income and any(kw in f"{description} {merchant}".strip() for kw in SALARY_INCOME_KEYWORDS):
+                category = CATEGORY_SALARY
+            else:
+                category = auto_categorize_merchant(merchant or description)
 
-        # 4.5. 判斷是否為退款/退刷交易 (Refund)
+        # 4.5. 決定最終交易類型 (INCOME 收入優先於 REFUND/EXPENSE)
         is_refund = (
-            payload.get("tx_type") == "REFUND"
-            or payload.get("is_refund") is True
+            not is_income
+            and (
+                payload.get("tx_type") == TX_TYPE_REFUND
+                or payload.get("is_refund") is True
+            )
         )
-        final_tx_type = TX_TYPE_REFUND if is_refund else TX_TYPE_EXPENSE
+        if is_income:
+            final_tx_type = TX_TYPE_INCOME
+        elif is_refund:
+            final_tx_type = TX_TYPE_REFUND
+        else:
+            final_tx_type = TX_TYPE_EXPENSE
+
         if is_refund and not description.startswith("[退款]"):
             description = f"[退款] {description}"
 
@@ -688,7 +744,7 @@ def process_apple_pay_transaction(db: Session, user_id: int, payload: dict) -> T
                         if recent_duplicate.tx_type == TX_TYPE_EXPENSE:
                             old_acc.balance += recent_duplicate.amount
                             target_acc.balance -= recent_duplicate.amount
-                        elif recent_duplicate.tx_type == TX_TYPE_REFUND:
+                        elif recent_duplicate.tx_type in (TX_TYPE_REFUND, TX_TYPE_INCOME):
                             old_acc.balance -= recent_duplicate.amount
                             target_acc.balance += recent_duplicate.amount
                     recent_duplicate.account_id = target_acc.id
