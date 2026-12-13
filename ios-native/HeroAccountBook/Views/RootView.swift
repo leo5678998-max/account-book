@@ -36,103 +36,66 @@ struct RootView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            TabView(selection: $selectedTab) {
-                DashboardView(
-                    onAddTransaction: {
-                        transactionSheetMode = .add
-                    },
-                    onOpenAIScanner: {
-                        showAIScannerSheet = true
-                    },
-                    onOpenSettings: {
-                        showSettingsSheet = true
-                    },
-                    onEditTransaction: { tx in
-                        transactionSheetMode = .edit(tx)
-                    },
-                    onSwitchTab: { tab in
-                        selectedTab = tab
-                    }
-                )
-                .tabItem {
-                    Label("總覽", systemImage: "square.grid.2x2.fill")
-                }
-                .tag(MainTab.dashboard)
-
-                TransactionsView(
-                    onAddTransaction: {
-                        transactionSheetMode = .add
-                    },
-                    onEditTransaction: { tx in
-                        transactionSheetMode = .edit(tx)
-                    },
-                    onOpenSettings: {
-                        showSettingsSheet = true
-                    }
-                )
-                .tabItem {
-                    Label("明細", systemImage: "list.bullet.rectangle.portrait.fill")
-                }
-                .tag(MainTab.transactions)
-
-                AssetsAndBillsView(
-                    onOpenAIScanner: {
-                        showAIScannerSheet = true
-                    },
-                    onOpenSettings: {
-                        showSettingsSheet = true
-                    }
-                )
-                .tabItem {
-                    Label(
-                        store.isExpenseOnlyMode ? "帳單比對" : "資產帳單",
-                        systemImage: store.isExpenseOnlyMode ? "doc.text.magnifyingglass" : "wallet.pass.fill"
-                    )
-                }
-                .tag(MainTab.assets)
-
-                TrendsAndAdvisorView(
-                    onOpenSettings: {
-                        showSettingsSheet = true
-                    }
-                )
-                .tabItem {
-                    Label("趨勢顧問", systemImage: "chart.xyaxis.line")
-                }
-                .tag(MainTab.trends)
-            }
-
-            // Floating Quick Add Button positioned cleanly above TabBar on bottom-right
-            VStack {
-                Spacer()
-                HStack {
-                    Spacer()
-                    Button {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        transactionSheetMode = .add
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 18, weight: .bold))
-                            Text("記一筆")
-                                .font(.system(size: 15, weight: .bold))
+            VStack(spacing: 0) {
+                TabView(selection: $selectedTab) {
+                    DashboardView(
+                        onAddTransaction: {
+                            transactionSheetMode = .add
+                        },
+                        onOpenAIScanner: {
+                            showAIScannerSheet = true
+                        },
+                        onOpenSettings: {
+                            showSettingsSheet = true
+                        },
+                        onEditTransaction: { tx in
+                            transactionSheetMode = .edit(tx)
+                        },
+                        onSwitchTab: { tab in
+                            withAnimation(.easeInOut(duration: 0.22)) {
+                                selectedTab = tab
+                            }
                         }
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 13)
-                        .background(
-                            LinearGradient(
-                                colors: [store.palette.accent, store.palette.accent.opacity(0.8)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .clipShape(Capsule())
-                        .shadow(color: store.palette.accent.opacity(0.45), radius: 10, x: 0, y: 5)
-                    }
-                    .padding(.trailing, 18)
-                    .padding(.bottom, 64)
+                    )
+                    .tag(MainTab.dashboard)
+
+                    TransactionsView(
+                        onAddTransaction: {
+                            transactionSheetMode = .add
+                        },
+                        onEditTransaction: { tx in
+                            transactionSheetMode = .edit(tx)
+                        },
+                        onOpenSettings: {
+                            showSettingsSheet = true
+                        }
+                    )
+                    .tag(MainTab.transactions)
+
+                    AssetsAndBillsView(
+                        onOpenAIScanner: {
+                            showAIScannerSheet = true
+                        },
+                        onOpenSettings: {
+                            showSettingsSheet = true
+                        }
+                    )
+                    .tag(MainTab.assets)
+
+                    TrendsAndAdvisorView(
+                        onOpenSettings: {
+                            showSettingsSheet = true
+                        }
+                    )
+                    .tag(MainTab.trends)
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .animation(.easeInOut(duration: 0.22), value: selectedTab)
+                .onChange(of: selectedTab) { _ in
+                    UIApplication.hideKeyboard()
+                }
+
+                customBottomTabBar
             }
 
             // Toast Notification Banner
@@ -188,5 +151,73 @@ struct RootView: View {
                 selectedTab = .dashboard
             }
         }
+    }
+
+    private var customBottomTabBar: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(store.palette.cardBorder)
+                .frame(height: 0.5)
+
+            HStack(spacing: 0) {
+                tabBarItem(.dashboard, title: "總覽", systemImage: "square.grid.2x2.fill")
+                tabBarItem(.transactions, title: "明細", systemImage: "list.bullet.rectangle.portrait.fill")
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    transactionSheetMode = .add
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 48, height: 48)
+                        .background(
+                            LinearGradient(
+                                colors: [store.palette.accent, store.palette.accent.opacity(0.8)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .clipShape(Circle())
+                        .shadow(color: store.palette.accent.opacity(0.45), radius: 8, x: 0, y: 4)
+                }
+                .frame(width: 64)
+                .accessibilityLabel("記一筆")
+
+                tabBarItem(
+                    .assets,
+                    title: store.isExpenseOnlyMode ? "帳單比對" : "資產帳單",
+                    systemImage: store.isExpenseOnlyMode ? "doc.text.magnifyingglass" : "wallet.pass.fill"
+                )
+                tabBarItem(.trends, title: "趨勢顧問", systemImage: "chart.xyaxis.line")
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 6)
+            .padding(.bottom, 6)
+        }
+        .background(store.palette.cardBackground.ignoresSafeArea(edges: .bottom))
+    }
+
+    private func tabBarItem(_ tab: MainTab, title: String, systemImage: String) -> some View {
+        let isSelected = selectedTab == tab
+        return Button {
+            UIApplication.hideKeyboard()
+            withAnimation(.easeInOut(duration: 0.22)) {
+                selectedTab = tab
+            }
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 18, weight: isSelected ? .bold : .medium))
+                Text(title)
+                    .font(.system(size: 10, weight: isSelected ? .bold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundColor(isSelected ? store.palette.accent : .secondary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

@@ -516,14 +516,19 @@ struct BillReconciliationSheet: View {
                     }
                 }
             }
+            .dismissKeyboardOnTapOutside()
             .navigationTitle("補登漏記消費")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { showManualQuickAdd = false }
+                    Button("取消") {
+                        UIApplication.hideKeyboard()
+                        showManualQuickAdd = false
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("補登") {
+                        UIApplication.hideKeyboard()
                         guard let amt = Double(manualAmount), amt > 0 else { return }
                         let req = ReconciliationQuickAddRequest(
                             date: nil,
@@ -543,6 +548,13 @@ struct BillReconciliationSheet: View {
                         }
                     }
                     .disabled((Double(manualAmount) ?? 0) <= 0)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") {
+                        UIApplication.hideKeyboard()
+                    }
+                    .fontWeight(.bold)
                 }
             }
         }

@@ -124,6 +124,7 @@ struct PaymentMethodsManageSheet: View {
                     .listRowBackground(store.palette.cardBackground)
                 }
             }
+            .dismissKeyboardOnTapOutside()
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(store.palette.backgroundPrimary.ignoresSafeArea())
@@ -131,14 +132,25 @@ struct PaymentMethodsManageSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button("取消") {
+                        UIApplication.hideKeyboard()
+                        dismiss()
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(isSaving ? "儲存中..." : "儲存") {
+                        UIApplication.hideKeyboard()
                         saveAll()
                     }
                     .fontWeight(.bold)
                     .disabled(isSaving || draftMethods.isEmpty)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") {
+                        UIApplication.hideKeyboard()
+                    }
+                    .fontWeight(.bold)
                 }
             }
             .onAppear {
@@ -179,14 +191,19 @@ struct PaymentMethodsManageSheet: View {
                     TextField("自動比對關鍵字（選填，逗號分隔，如：國泰, 1234）", text: $newMethodKeywords)
                 }
             }
+            .dismissKeyboardOnTapOutside()
             .navigationTitle("新增支付方式")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { showAddDialog = false }
+                    Button("取消") {
+                        UIApplication.hideKeyboard()
+                        showAddDialog = false
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("加入") {
+                        UIApplication.hideKeyboard()
                         let trimmed = newMethodName.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else { return }
                         let kws = newMethodKeywords
@@ -207,6 +224,13 @@ struct PaymentMethodsManageSheet: View {
                         showAddDialog = false
                     }
                     .disabled(newMethodName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") {
+                        UIApplication.hideKeyboard()
+                    }
+                    .fontWeight(.bold)
                 }
             }
         }

@@ -176,6 +176,7 @@ struct AuthGateView: View {
                 }
                 .padding(24)
             }
+            .dismissKeyboardOnTapOutside()
             .background(store.palette.backgroundPrimary.ignoresSafeArea())
         }
     }

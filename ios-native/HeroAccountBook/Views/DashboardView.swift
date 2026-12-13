@@ -50,7 +50,7 @@ struct DashboardView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
-                .padding(.bottom, 90)
+                .padding(.bottom, 24)
             }
             .background(store.palette.backgroundPrimary.ignoresSafeArea())
             .navigationTitle(store.palette.appTitle)

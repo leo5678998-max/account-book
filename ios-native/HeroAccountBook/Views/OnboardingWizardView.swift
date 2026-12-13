@@ -83,14 +83,25 @@ struct OnboardingWizardView: View {
 
                 bottomActionBar
             }
+            .dismissKeyboardOnTapOutside()
             .background(store.palette.backgroundPrimary.ignoresSafeArea())
             .navigationTitle(store.palette.onboardingWelcomeTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if store.onboardingCompleted {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("關閉") { dismiss() }
+                        Button("關閉") {
+                            UIApplication.hideKeyboard()
+                            dismiss()
+                        }
                     }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") {
+                        UIApplication.hideKeyboard()
+                    }
+                    .fontWeight(.bold)
                 }
             }
             .onAppear {

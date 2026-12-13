@@ -97,7 +97,7 @@ struct TrendsAndAdvisorView: View {
                 }
             }
             .padding(16)
-            .padding(.bottom, 80)
+            .padding(.bottom, 24)
         }
         .refreshable {
             await store.loadTrends(months: selectedRangeMonths)
@@ -339,9 +339,10 @@ struct TrendsAndAdvisorView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
-            .padding(.bottom, 82)
+            .padding(.bottom, 12)
             .background(store.palette.cardBackground)
         }
+        .dismissKeyboardOnTapOutside()
     }
 
     private func sendQuestion(_ q: String) {

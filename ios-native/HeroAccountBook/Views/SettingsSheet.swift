@@ -396,11 +396,22 @@ struct SettingsSheet: View {
                     }
                 }
             }
+            .dismissKeyboardOnTapOutside()
             .navigationTitle("系統與雲端設定")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button("完成") {
+                        UIApplication.hideKeyboard()
+                        dismiss()
+                    }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") {
+                        UIApplication.hideKeyboard()
+                    }
+                    .fontWeight(.bold)
                 }
             }
             .onAppear {
