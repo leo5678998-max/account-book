@@ -21,6 +21,7 @@ struct TrendsAndAdvisorView: View {
     @State private var selectedRangeMonths: Int = 6
     @State private var questionInput: String = ""
     @State private var isAskingAdvisor = false
+    @State private var expandedMonths: Set<String> = []
 
     private var quickQuestions: [String] {
         [
@@ -194,37 +195,151 @@ struct TrendsAndAdvisorView: View {
     }
 
     private func monthlyBreakdownCard(_ items: [MonthlyTrendItem]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("月份結餘明細")
-                .font(.subheadline.weight(.bold))
+        let latestMonthId = items.last?.month
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("月份結餘明細")
+                    .font(.subheadline.weight(.bold))
+                Spacer()
+                Text("點擊月份展開支出拆解")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
 
             ForEach(items.reversed()) { item in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(item.full_label)
-                            .font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Text(Formatters.twd(item.net, showSign: true))
-                            .font(.subheadline.weight(.bold))
-                            .foregroundColor(item.net >= 0 ? store.palette.secondaryAccent : .orange)
-                    }
-                    HStack {
-                        let incomeText: String = {
-                            if let est = item.estimated_salary_income, est > 0 {
-                                return "收 \(Formatters.compactTWD(item.income)) (含預估月薪 \(Formatters.compactTWD(est)))"
+                let isExpanded = expandedMonths.contains(item.month) || (expandedMonths.isEmpty && item.month == latestMonthId)
+                let ledgerExp = item.ledger_expense ?? item.expense
+                let recExp = item.recurring_estimated_expense ?? 0
+                let statExp = item.statutory_deduction_expense ?? 0
+                let hasExtraExpense = recExp > 0 || statExp > 0
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            if expandedMonths.isEmpty, let latest = latestMonthId {
+                                expandedMonths.insert(latest)
                             }
-                            return "收 \(Formatters.compactTWD(item.income))"
-                        }()
-                        Text("\(incomeText) · 支 \(Formatters.compactTWD(item.expense))")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                        Spacer()
-                        if let top = item.top_categories.first {
-                            Text("最大開銷：\(top.category) (\(Int(top.pct))%)")
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
+                            if expandedMonths.contains(item.month) {
+                                expandedMonths.remove(item.month)
+                            } else {
+                                expandedMonths.insert(item.month)
+                            }
                         }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundColor(.secondary)
+                                    .frame(width: 12)
+                                Text(item.full_label)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundColor(.white)
+                                if hasExtraExpense {
+                                    Text(statExp > 0 ? "含扣繳/預估" : "含固定預估")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.orange.opacity(0.18))
+                                        .foregroundColor(.orange)
+                                        .clipShape(Capsule())
+                                }
+                                Spacer()
+                                Text(Formatters.twd(item.net, showSign: true))
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundColor(item.net >= 0 ? store.palette.secondaryAccent : .orange)
+                            }
+                            HStack {
+                                let incomeText: String = {
+                                    if let est = item.estimated_salary_income, est > 0 {
+                                        return "收 \(Formatters.compactTWD(item.income)) (含預估月薪 \(Formatters.compactTWD(est)))"
+                                    }
+                                    return "收 \(Formatters.compactTWD(item.income))"
+                                }()
+                                Text("\(incomeText) · 支 \(Formatters.compactTWD(item.expense))")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                                Spacer()
+                                if let top = item.top_categories.first {
+                                    Text("最大開銷：\(top.category) (\(Int(top.pct))%)")
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+
+                    if isExpanded {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Label("實際流水帳支出（已扣退款）", systemImage: "list.bullet.rectangle")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                                Spacer()
+                                Text(Formatters.twd(ledgerExp))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundColor(.white)
+                            }
+
+                            if recExp > 0 {
+                                HStack {
+                                    Label("未扣固定開銷預估", systemImage: "calendar.badge.clock")
+                                        .font(.caption2)
+                                        .foregroundColor(.orange)
+                                    Spacer()
+                                    Text(Formatters.twd(recExp))
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundColor(.orange)
+                                }
+                                if let recItems = item.recurring_estimated_items, !recItems.isEmpty {
+                                    ForEach(recItems) { sub in
+                                        HStack {
+                                            Text("· \(sub.name)")
+                                                .font(.caption2)
+                                                .foregroundColor(.secondary)
+                                            Spacer()
+                                            Text(Formatters.twd(sub.amount))
+                                                .font(.caption2)
+                                                .foregroundColor(.secondary)
+                                        }
+                                        .padding(.leading, 14)
+                                    }
+                                }
+                            }
+
+                            if statExp > 0 {
+                                HStack {
+                                    Label("薪資法定扣繳（勞健保／勞退／稅）", systemImage: "building.columns")
+                                        .font(.caption2)
+                                        .foregroundColor(.pink)
+                                    Spacer()
+                                    Text(Formatters.twd(statExp))
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundColor(.pink)
+                                }
+                                if let statItems = item.statutory_deduction_items, !statItems.isEmpty {
+                                    ForEach(statItems) { sub in
+                                        HStack {
+                                            Text("· \(sub.name)")
+                                                .font(.caption2)
+                                                .foregroundColor(.secondary)
+                                            Spacer()
+                                            Text(Formatters.twd(sub.amount))
+                                                .font(.caption2)
+                                                .foregroundColor(.secondary)
+                                        }
+                                        .padding(.leading, 14)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(10)
+                        .background(Color.white.opacity(0.05))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+
                     Divider().background(Color.white.opacity(0.08))
                 }
             }

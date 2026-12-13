@@ -151,6 +151,11 @@ def get_monthly_trends(
             "ledger_income": 0.0,
             "estimated_salary_income": 0.0,
             "expense": 0.0,
+            "ledger_expense": 0.0,
+            "recurring_estimated_expense": 0.0,
+            "statutory_deduction_expense": 0.0,
+            "recurring_estimated_items": [],
+            "statutory_deduction_items": [],
             "categories": {}
         }
         for m in month_keys
@@ -176,6 +181,7 @@ def get_monthly_trends(
                     manual_salary_months.add(m_str)
             elif tx.tx_type == "EXPENSE":
                 monthly_stats[m_str]["expense"] += amt
+                monthly_stats[m_str]["ledger_expense"] += amt
                 cat = tx.category or "其他"
                 monthly_stats[m_str]["categories"][cat] = (
                     monthly_stats[m_str]["categories"].get(cat, 0.0) + amt
@@ -184,6 +190,7 @@ def get_monthly_trends(
                 # 退款 (負支出)：直接扣減當月總支出與該分類的支出統計
                 refund_val = -abs(amt)
                 monthly_stats[m_str]["expense"] += refund_val
+                monthly_stats[m_str]["ledger_expense"] += refund_val
                 cat = tx.category or "其他"
                 monthly_stats[m_str]["categories"][cat] = (
                     monthly_stats[m_str]["categories"].get(cat, 0.0) + refund_val
@@ -210,6 +217,12 @@ def get_monthly_trends(
         for cat_name, fee_amt in statutory_deductions.items():
             if fee_amt > 0:
                 monthly_stats[m]["expense"] += fee_amt
+                monthly_stats[m]["statutory_deduction_expense"] += fee_amt
+                monthly_stats[m]["statutory_deduction_items"].append({
+                    "name": cat_name,
+                    "amount": round(float(fee_amt), 2),
+                    "category": cat_name,
+                })
                 monthly_stats[m]["categories"][cat_name] = (
                     monthly_stats[m]["categories"].get(cat_name, 0.0) + fee_amt
                 )
@@ -230,6 +243,12 @@ def get_monthly_trends(
             if not already_charged:
                 cat = item.category or "其他"
                 monthly_stats[m]["expense"] += amt
+                monthly_stats[m]["recurring_estimated_expense"] += amt
+                monthly_stats[m]["recurring_estimated_items"].append({
+                    "name": f"{item.name} (年繳÷12)" if item.frequency == "YEARLY" else item.name,
+                    "amount": round(float(amt), 2),
+                    "category": cat,
+                })
                 monthly_stats[m]["categories"][cat] = (
                     monthly_stats[m]["categories"].get(cat, 0.0) + amt
                 )
@@ -301,6 +320,11 @@ def get_monthly_trends(
             "ledger_income": round(stat["ledger_income"], 2),
             "estimated_salary_income": round(stat["estimated_salary_income"], 2),
             "expense": exp,
+            "ledger_expense": round(stat["ledger_expense"], 2),
+            "recurring_estimated_expense": round(stat["recurring_estimated_expense"], 2),
+            "statutory_deduction_expense": round(stat["statutory_deduction_expense"], 2),
+            "recurring_estimated_items": stat["recurring_estimated_items"],
+            "statutory_deduction_items": stat["statutory_deduction_items"],
             "net": net,
             "savings_rate": savings_rate,
             "end_balance": round(end_balances[m], 2),

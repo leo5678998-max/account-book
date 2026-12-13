@@ -24,6 +24,11 @@ struct SettingsSheet: View {
     @State private var monthlySalaryInput = ""
     @State private var autoDebitBills = false
     @State private var autoSalaryIncome = false
+    @State private var deductLaborHealth = false
+    @State private var showDeductionsInChart = true
+    @State private var healthDependents = 1
+    @State private var pensionRate = 0.0
+    @State private var taxRate = 0.0
 
     @State private var invoiceMcpEnabled = false
     @State private var invoiceMcpUrlInput = "https://mdata-mcp.invos.com.tw/invoice/mcp"
@@ -620,8 +625,55 @@ struct SettingsSheet: View {
                             .frame(width: 120)
                     }
                     Toggle("每月發薪日自動入帳薪資", isOn: $autoSalaryIncome)
+                    Toggle("計算薪資法定扣繳（勞保／健保／勞退／稅）", isOn: $deductLaborHealth)
+
+                    if deductLaborHealth {
+                        Toggle("將法定扣繳計入趨勢圖表支出", isOn: $showDeductionsInChart)
+
+                        Stepper("健保加保人數（含本人）：\(healthDependents) 人", value: $healthDependents, in: 1...6)
+
+                        Picker("勞退自提比率", selection: $pensionRate) {
+                            Text("0%（未自提）").tag(0.0)
+                            Text("1%").tag(0.01)
+                            Text("2%").tag(0.02)
+                            Text("3%").tag(0.03)
+                            Text("4%").tag(0.04)
+                            Text("5%").tag(0.05)
+                            Text("6%（滿額）").tag(0.06)
+                        }
+
+                        Picker("預扣所得稅率", selection: $taxRate) {
+                            Text("0%（不預扣）").tag(0.0)
+                            Text("5%").tag(0.05)
+                            Text("12%").tag(0.12)
+                        }
+
+                        let totalStatutory = store.settingsStatus.labor_insurance_fee
+                            + store.settingsStatus.health_insurance_fee
+                            + store.settingsStatus.pension_fee
+                            + store.settingsStatus.tax_fee
+                        if totalStatutory > 0 {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text("目前雲端法定扣繳合計")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundColor(.secondary)
+                                    Spacer()
+                                    Text(Formatters.twd(totalStatutory))
+                                        .font(.caption.weight(.bold))
+                                        .foregroundColor(.orange)
+                                }
+                                Text("勞保 \(Formatters.twd(store.settingsStatus.labor_insurance_fee)) · 健保 \(Formatters.twd(store.settingsStatus.health_insurance_fee)) · 勞退 \(Formatters.twd(store.settingsStatus.pension_fee)) · 稅 \(Formatters.twd(store.settingsStatus.tax_fee))")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
                 } header: {
-                    Text("薪資排程")
+                    Text("薪資與法定扣繳排程")
+                } footer: {
+                    Text("關閉「計算薪資法定扣繳」或「將法定扣繳計入趨勢圖表支出」並儲存後，財務趨勢報表的每月支出將不再額外計入勞健保、勞退與所得稅。")
                 }
                 .listRowBackground(store.palette.cardBackground)
             }
@@ -895,6 +947,11 @@ struct SettingsSheet: View {
         monthlySalaryInput = String(format: "%.0f", store.settingsStatus.monthly_salary)
         autoDebitBills = store.settingsStatus.auto_debit_bills
         autoSalaryIncome = store.settingsStatus.auto_salary_income
+        deductLaborHealth = store.settingsStatus.deduct_labor_health
+        showDeductionsInChart = store.settingsStatus.show_deductions_in_chart
+        healthDependents = max(1, store.settingsStatus.health_insurance_dependents)
+        pensionRate = store.settingsStatus.pension_rate
+        taxRate = store.settingsStatus.tax_rate
         invoiceMcpEnabled = store.settingsStatus.invoice_mcp_enabled
         if let url = store.settingsStatus.invoice_mcp_url, !url.trimmingCharacters(in: .whitespaces).isEmpty {
             invoiceMcpUrlInput = url
@@ -1004,6 +1061,11 @@ struct SettingsSheet: View {
         }
         req.auto_debit_bills = autoDebitBills
         req.auto_salary_income = autoSalaryIncome
+        req.deduct_labor_health = deductLaborHealth
+        req.show_deductions_in_chart = showDeductionsInChart
+        req.health_insurance_dependents = healthDependents
+        req.pension_rate = pensionRate
+        req.tax_rate = taxRate
         let mcpUrlTrimmed = invoiceMcpUrlInput.trimmingCharacters(in: .whitespacesAndNewlines)
         if !mcpUrlTrimmed.isEmpty {
             req.invoice_mcp_url = mcpUrlTrimmed

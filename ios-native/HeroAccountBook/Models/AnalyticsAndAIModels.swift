@@ -9,6 +9,13 @@ struct TopCategoryStat: Codable, Identifiable, Equatable {
     let pct: Double
 }
 
+struct ExpenseBreakdownLineItem: Codable, Identifiable, Equatable {
+    var id: String { "\(name)-\(amount)" }
+    let name: String
+    let amount: Double
+    let category: String?
+}
+
 struct MonthlyTrendItem: Codable, Identifiable, Equatable {
     var id: String { month }
     let month: String
@@ -18,6 +25,11 @@ struct MonthlyTrendItem: Codable, Identifiable, Equatable {
     let ledger_income: Double?
     let estimated_salary_income: Double?
     let expense: Double
+    let ledger_expense: Double?
+    let recurring_estimated_expense: Double?
+    let statutory_deduction_expense: Double?
+    let recurring_estimated_items: [ExpenseBreakdownLineItem]?
+    let statutory_deduction_items: [ExpenseBreakdownLineItem]?
     let net: Double
     let savings_rate: Double
     let end_balance: Double
@@ -257,6 +269,16 @@ struct SettingsStatus: Codable, Equatable {
     var auto_salary_income: Bool = false
     var monthly_salary: Double = 50000
     var net_salary: Double = 50000
+    var deduct_labor_health: Bool = false
+    var show_deductions_in_chart: Bool = true
+    var labor_health_auto_calc: Bool = true
+    var health_insurance_dependents: Int = 1
+    var labor_insurance_fee: Double = 0
+    var health_insurance_fee: Double = 0
+    var pension_rate: Double = 0
+    var pension_fee: Double = 0
+    var tax_rate: Double = 0
+    var tax_fee: Double = 0
     var gemini_api_key: String?
     var imap_email: String?
     var imap_app_password: String?
@@ -285,6 +307,11 @@ struct SettingsUpdateRequest: Codable {
     var dbs_pdf_password: String?
     var id_card_password: String?
     var monthly_salary: Double?
+    var deduct_labor_health: Bool?
+    var show_deductions_in_chart: Bool?
+    var health_insurance_dependents: Int?
+    var pension_rate: Double?
+    var tax_rate: Double?
     var auto_debit_bills: Bool?
     var auto_salary_income: Bool?
     var salary_pay_day: Int?
