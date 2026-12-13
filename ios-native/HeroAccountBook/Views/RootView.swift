@@ -10,9 +10,27 @@ enum MainTab: Int, Hashable {
 
 struct RootView: View {
     @EnvironmentObject var store: AppStore
+    private enum TransactionSheetMode: Identifiable {
+        case add
+        case edit(Transaction)
+
+        var id: String {
+            switch self {
+            case .add: return "add"
+            case .edit(let tx): return "edit-\(tx.id)"
+            }
+        }
+
+        var editingTransaction: Transaction? {
+            switch self {
+            case .add: return nil
+            case .edit(let tx): return tx
+            }
+        }
+    }
+
     @State private var selectedTab: MainTab = .dashboard
-    @State private var showAddTransactionSheet = false
-    @State private var editingTransaction: Transaction?
+    @State private var transactionSheetMode: TransactionSheetMode?
     @State private var showAIScannerSheet = false
     @State private var showSettingsSheet = false
 
@@ -21,8 +39,7 @@ struct RootView: View {
             TabView(selection: $selectedTab) {
                 DashboardView(
                     onAddTransaction: {
-                        editingTransaction = nil
-                        showAddTransactionSheet = true
+                        transactionSheetMode = .add
                     },
                     onOpenAIScanner: {
                         showAIScannerSheet = true
@@ -31,8 +48,7 @@ struct RootView: View {
                         showSettingsSheet = true
                     },
                     onEditTransaction: { tx in
-                        editingTransaction = tx
-                        showAddTransactionSheet = true
+                        transactionSheetMode = .edit(tx)
                     },
                     onSwitchTab: { tab in
                         selectedTab = tab
@@ -45,12 +61,10 @@ struct RootView: View {
 
                 TransactionsView(
                     onAddTransaction: {
-                        editingTransaction = nil
-                        showAddTransactionSheet = true
+                        transactionSheetMode = .add
                     },
                     onEditTransaction: { tx in
-                        editingTransaction = tx
-                        showAddTransactionSheet = true
+                        transactionSheetMode = .edit(tx)
                     },
                     onOpenSettings: {
                         showSettingsSheet = true
@@ -95,8 +109,7 @@ struct RootView: View {
                     Spacer()
                     Button {
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        editingTransaction = nil
-                        showAddTransactionSheet = true
+                        transactionSheetMode = .add
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "plus")
@@ -149,8 +162,9 @@ struct RootView: View {
                 .animation(.spring(response: 0.35, dampingFraction: 0.8), value: store.bannerMessage)
             }
         }
-        .sheet(isPresented: $showAddTransactionSheet) {
-            TransactionFormSheet(editingTransaction: editingTransaction)
+        .sheet(item: $transactionSheetMode) { mode in
+            TransactionFormSheet(editingTransaction: mode.editingTransaction)
+                .id(mode.id)
                 .environmentObject(store)
         }
         .sheet(isPresented: $showAIScannerSheet) {

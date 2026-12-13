@@ -11,11 +11,47 @@ struct AssetsAndBillsView: View {
         case stocks = "股票投資"
     }
 
+    private enum AccountSheetMode: Identifiable {
+        case add
+        case edit(Account)
+
+        var id: String {
+            switch self {
+            case .add: return "add-account"
+            case .edit(let acc): return "edit-account-\(acc.id)"
+            }
+        }
+
+        var editingAccount: Account? {
+            switch self {
+            case .add: return nil
+            case .edit(let acc): return acc
+            }
+        }
+    }
+
+    private enum StockSheetMode: Identifiable {
+        case add
+        case edit(StockHolding)
+
+        var id: String {
+            switch self {
+            case .add: return "add-stock"
+            case .edit(let st): return "edit-stock-\(st.id)"
+            }
+        }
+
+        var editingStock: StockHolding? {
+            switch self {
+            case .add: return nil
+            case .edit(let st): return st
+            }
+        }
+    }
+
     @State private var selectedSection: SectionTab = .accounts
-    @State private var showAddAccountSheet = false
-    @State private var editingAccount: Account?
-    @State private var showAddStockSheet = false
-    @State private var editingStock: StockHolding?
+    @State private var accountSheetMode: AccountSheetMode?
+    @State private var stockSheetMode: StockSheetMode?
     @State private var reconcilingBill: Bill?
 
     var body: some View {
@@ -53,15 +89,13 @@ struct AssetsAndBillsView: View {
                     HStack(spacing: 12) {
                         if !store.isExpenseOnlyMode && selectedSection == .accounts {
                             Button {
-                                editingAccount = nil
-                                showAddAccountSheet = true
+                                accountSheetMode = .add
                             } label: {
                                 Image(systemName: "plus.circle.fill")
                             }
                         } else if !store.isExpenseOnlyMode && selectedSection == .stocks {
                             Button {
-                                editingStock = nil
-                                showAddStockSheet = true
+                                stockSheetMode = .add
                             } label: {
                                 Image(systemName: "plus.circle.fill")
                             }
@@ -72,12 +106,14 @@ struct AssetsAndBillsView: View {
                     }
                 }
             }
-            .sheet(isPresented: $showAddAccountSheet) {
-                AccountFormSheet(editingAccount: editingAccount)
+            .sheet(item: $accountSheetMode) { mode in
+                AccountFormSheet(editingAccount: mode.editingAccount)
+                    .id(mode.id)
                     .environmentObject(store)
             }
-            .sheet(isPresented: $showAddStockSheet) {
-                StockFormSheet(editingStock: editingStock)
+            .sheet(item: $stockSheetMode) { mode in
+                StockFormSheet(editingStock: mode.editingStock)
+                    .id(mode.id)
                     .environmentObject(store)
             }
             .sheet(item: $reconcilingBill) { bill in
@@ -101,8 +137,7 @@ struct AssetsAndBillsView: View {
                     }
                     Spacer()
                     Button {
-                        editingAccount = nil
-                        showAddAccountSheet = true
+                        accountSheetMode = .add
                     } label: {
                         Label("新增帳戶", systemImage: "plus")
                             .font(.caption.weight(.bold))
@@ -115,8 +150,7 @@ struct AssetsAndBillsView: View {
             Section("所有帳戶 (\(store.accounts.count))") {
                 ForEach(store.accounts) { acc in
                     Button {
-                        editingAccount = acc
-                        showAddAccountSheet = true
+                        accountSheetMode = .edit(acc)
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: acc.typeEnum.iconName)
@@ -332,8 +366,7 @@ struct AssetsAndBillsView: View {
                 } else {
                     ForEach(store.stockPortfolio.holdings) { st in
                         Button {
-                            editingStock = st
-                            showAddStockSheet = true
+                            stockSheetMode = .edit(st)
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
