@@ -933,6 +933,15 @@ final class AppStore: ObservableObject {
         }
     }
 
+    func resetAdvisorConversation() {
+        advisorMessages = [
+            AdvisorHistoryMessage(
+                role: "assistant",
+                content: palette.advisorWelcomeMessage
+            )
+        ]
+    }
+
     func updateSettings(_ req: SettingsUpdateRequest) async -> Bool {
         do {
             let _: GenericActionResponse = try await APIClient.shared.requestWithBody("/api/settings", method: "POST", body: req)

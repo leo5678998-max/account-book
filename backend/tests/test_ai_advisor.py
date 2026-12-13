@@ -19,6 +19,7 @@ from backend.app.services.auth_service import hash_password, create_access_token
 from backend.app.services.accounting_service import save_setting
 from backend.app.services.ai_advisor_service import (
     build_financial_snapshot,
+    build_advisor_system_instruction,
     generate_financial_advice,
     clean_latex_syntax
 )
@@ -241,6 +242,17 @@ class TestAIAdvisorServiceAndEndpoints(unittest.TestCase):
         self.assertEqual(cur_row["income"], 73500.0)
         self.assertEqual(cur_row["ledger_income"], 73500.0)
         self.assertEqual(cur_row["estimated_salary_income"], 0.0)
+
+    def test_advisor_system_instruction_enforces_concise_style(self):
+        """驗證 AI 顧問系統提示詞要求結論先行、精簡不廢話且無制式四段長文模板"""
+        snapshot = build_financial_snapshot(self.db, self.user)
+        prompt_std = build_advisor_system_instruction(snapshot, courage_mode=False)
+        prompt_courage = build_advisor_system_instruction(snapshot, courage_mode=True)
+
+        self.assertIn("結論先行", prompt_std)
+        self.assertIn("禁止寒暄", prompt_std)
+        self.assertNotIn("財務現狀總評", prompt_std)
+        self.assertIn("15字以內", prompt_courage)
 
 
 if __name__ == "__main__":

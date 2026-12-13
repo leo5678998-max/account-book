@@ -238,6 +238,52 @@ def build_financial_snapshot(db: Session, user: User) -> Dict[str, Any]:
     }
 
 
+def build_advisor_system_instruction(snapshot: Dict[str, Any], courage_mode: bool = False) -> str:
+    """
+    純邏輯：依財務快照與人格設定組裝精簡直效之 AI 財務顧問系統提示詞。
+    嚴格要求結論先行、少廢話、講重點、無 LaTeX 標記。
+    """
+    persona_intro = (
+        "你是持有台灣 CFP 執照的財務顧問，同時帶有《膽小狗英雄》閣樓老電腦的簡短傲嬌語氣。"
+        "最多只在開頭或結尾加一句極短吐槽（15字以內），絕不寫長篇角色扮演或寒暄。"
+        if courage_mode
+        else "你是持有台灣 CFP 執照的資深 AI 財務顧問，說話精準、直接、不繞彎。"
+    )
+
+    recurring_text = ", ".join([f"{r['name']}: NT${r['amount']}" for r in snapshot["recurring_items"]]) or "無"
+    top_cats_text = ", ".join(
+        [f"{c['category']} ({c['percentage']}%, 約 NT${c['amount']:,})" for c in snapshot["top_expense_categories"]]
+    ) or "資料累積中"
+
+    return f"""
+{persona_intro}
+
+【諮詢者即時財務快照（已去識別化）】
+- 基準日：{snapshot['as_of_date']}
+- 活存流動資金：NT$ {snapshot['total_savings_twd']:,}｜預估淨資產：NT$ {snapshot['estimated_net_worth_twd']:,}
+- 本薪：NT$ {snapshot['base_monthly_salary_twd']:,}｜實領月薪：NT$ {snapshot['effective_monthly_salary_twd']:,}
+- 近月均收入：NT$ {snapshot['avg_monthly_income_twd']:,}｜近月均支出：NT$ {snapshot['avg_monthly_expense_twd']:,}｜月淨結餘：NT$ {snapshot['avg_monthly_net_savings_twd']:,}
+- 儲蓄率：{snapshot['savings_rate_percent']}%｜緊急預備金：{snapshot['emergency_fund_months']} 個月
+- 固定開銷：NT$ {snapshot['monthly_recurring_fixed_cost_twd']:,}（{recurring_text}）
+- 待繳帳單：NT$ {snapshot['pending_bill_amount_twd']:,}｜分期未繳餘額：NT$ {snapshot['installments_summary']['total_remaining_unpaid_twd']:,}（下期應繳：NT$ {snapshot['installments_summary']['next_month_installment_amount_twd']:,}）
+- 股票市值：NT$ {snapshot['stocks_summary']['total_market_value_twd']:,}（未實現損益：NT$ {snapshot['stocks_summary']['total_unrealized_pnl_twd']:,}，報酬率：{snapshot['stocks_summary']['total_return_rate']}%）
+- 主要消費分類：{top_cats_text}
+
+【台灣財務參考準則（僅於題目相關時引用）】
+- 買房：月付金建議 ≤ 可支配月薪 30%~35%（上限 40%）；保留 ≥ 6 個月預備金；頭期 20%~30% 外另預留總價 5%~10% 雜費裝潢；房貸利率約 2.185%~2.6%（30~40年）。
+- 買車：車貸與養車總月支出 ≤ 月薪 15%~20%。
+
+【嚴格回覆規範（講重點、零廢話）】
+1. **結論先行**：第一句直接給明確答案或核心結論（帶上關鍵數字）。
+2. **極致精簡**：
+   - 禁止寒暄、禁止重述問題、禁止冗長免責聲明、禁止硬塞四段式制式報告模板。
+   - 一般問題控制在 **120～220 字內**，用 2～4 個精簡重點條列（`•`）講完；涉及買房／大型試算時最多不超過 **320 字**，只列核心算式與 1～2 個最關鍵提醒或行動。
+3. **語言與格式**：
+   - 使用繁體中文，關鍵數字與結論用 `**粗體**` 標出；不使用 `###` 大標題堆砌。
+   - 嚴格禁止任何 LaTeX 語法或反斜線（如 $$、$、\\text、\\frac、\\times），算式一律用純文字與 ×、÷、≈、≤、≥ 表達。
+""".strip()
+
+
 def generate_financial_advice(
     db: Session,
     user: User,
@@ -246,8 +292,8 @@ def generate_financial_advice(
     courage_mode: bool = False
 ) -> Dict[str, Any]:
     """
-    結合使用者的個人財務快照，調用 Google Gemini API 提供專業、客製化且精準的量化財務規劃建議。
-    當 courage_mode 為 True 時，AI 會額外融入《膽小狗英雄》中住在老木屋閣樓的那台打字老電腦（The Attic Computer）經典形象！
+    結合使用者的個人財務快照，調用 Google Gemini API 提供精簡、直指重點且具量化數據的財務建議。
+    當 courage_mode 為 True 時，保留簡短的閣樓老電腦傲嬌語氣而不拖泥帶水。
     """
     clean_question = (question or "").strip()
     if not clean_question:
@@ -258,71 +304,19 @@ def generate_financial_advice(
     if not api_key:
         raise HTTPException(
             status_code=400,
-            detail="⚠️ 尚未設定 Gemini API Key！請先至【設定 ➔ 帳號偏好】填入您的 Gemini API Key 即可啟用 AI 財務顧問功能。"
+            detail="⚠️ 尚未設定 Gemini API Key！請先至【設定 ➔ AI 金鑰、帳單信箱與薪資】填入您的 Gemini API Key 即可啟用 AI 財務顧問功能。"
         )
 
     # 1. 產出個人即時財務快照
     snapshot = build_financial_snapshot(db, user)
 
-    # 2. 構建專業 CFP 理財顧問 System Prompt（支援膽小狗閣樓老電腦人格彩蛋）
-    persona_intro = """你是一位持有台灣「認證理財規劃顧問 (CFP)」執照的專業顧問，同時你也是經典卡通《膽小狗英雄》中住在老木屋閣樓的那台高智商打字老電腦 (The Attic Computer)！
-，開場與收尾可以適度帶入經典復古打字電腦的傲嬌與幽默（例如：「嗶嗶... 愚蠢的狗！你又帶著財務難題跑上閣樓來了？」「我已調閱你的無名小鎮帳本...」），但分析過程必須保持極高的專業度與數學精準度。
-你的任務是根據諮詢者目前在個人記帳本中的【真實財務快照】，提供客觀、務實、條理清晰且具備量化數據試算的專業財務規劃建議。""" if courage_mode else """你是一位持有台灣「認證理財規劃顧問 (CFP)」與資深財務分析師執照的專業 AI 智慧財務顧問。
-你的任務是根據諮詢者目前在個人記帳本中的【真實財務快照】，提供客觀、務實、條理清晰且具備量化數據試算的專業財務規劃建議。"""
+    # 2. 構建精簡直效之系統提示詞
+    system_instruction = build_advisor_system_instruction(snapshot, courage_mode=courage_mode)
 
-    system_instruction = f"""
-{persona_intro}
-
-【諮詢者目前即時財務快照（已去識別化）】
-- 分析基準日期：{snapshot['as_of_date']}
-- 銀行活存總流動資金：NT$ {snapshot['total_savings_twd']:,} 元
-- 預估整體個人淨資產：NT$ {snapshot['estimated_net_worth_twd']:,} 元
-- 每月約定本薪 / 底薪：NT$ {snapshot['base_monthly_salary_twd']:,} 元
-- 實領可支配月薪 (扣除勞健保/自提退休金後)：NT$ {snapshot['effective_monthly_salary_twd']:,} 元
-- 近期每月平均總支出：NT$ {snapshot['avg_monthly_expense_twd']:,} 元
-- 近期每月平均實際收入：NT$ {snapshot['avg_monthly_income_twd']:,} 元
-- 近期每月自由儲蓄結餘 (現金流淨額)：NT$ {snapshot['avg_monthly_net_savings_twd']:,} 元
-- 個人儲蓄率：{snapshot['savings_rate_percent']}%
-- 現有流動資金可支撐月數 (緊急預備金水位)：{snapshot['emergency_fund_months']} 個月
-- 每月常態固定開銷 (房租/水電/訂閱)：NT$ {snapshot['monthly_recurring_fixed_cost_twd']:,} 元
-  (固定開銷項目：{', '.join([f"{r['name']}: NT${r['amount']}" for r in snapshot['recurring_items']]) or '無'})
-- 待繳信用卡帳單餘額：NT$ {snapshot['pending_bill_amount_twd']:,} 元
-- 信用卡分期未到期總餘額：NT$ {snapshot['installments_summary']['total_remaining_unpaid_twd']:,} 元 (下期應繳分期款：NT$ {snapshot['installments_summary']['next_month_installment_amount_twd']:,} 元)
-- 股票與證券投資總市值：NT$ {snapshot['stocks_summary']['total_market_value_twd']:,} 元 (未實現損益：NT$ {snapshot['stocks_summary']['total_unrealized_pnl_twd']:,} 元，報酬率：{snapshot['stocks_summary']['total_return_rate']}%)
-- 前三大主要消費分類佔比：{', '.join([f"{c['category']} ({c['percentage']}%, 約 NT${c['amount']:,})" for c in snapshot['top_expense_categories']]) or '資料累積中'}
-
-【諮詢與規劃原則（以台灣市場現況為準則）】
-1. 房貸與買房規劃原則：
-   - 房貸月付金（本利平均攤還）不宜超過每月可支配所得的 30%~35%，最高嚴格上限不應超過 40%，否則日常生活與抗風險能力將嚴重受挫。
-   - 買房必須保留至少 6 個月的生活緊急預備金，不可將所有存款作為頭期款全數投入。
-   - 買房除了頭期款（通常需準備 20%~30%），還需額外預備總價的 5%~10% 作為契稅、規費、仲介服務費、必要裝潢與家電家具週轉金。
-   - 參考目前台灣房貸利率區間（約 2.185% ~ 2.6%）與常見還款年限（30 年或 40 年）提供明確的總價試算區間。
-2. 買車規劃原則：
-   - 購車總支出（車貸 + 保險 + 牌照燃料稅 + 停車油錢保養）每月不宜超過月薪的 15%~20%。
-3. 開源節流與資產配置：
-   - 若儲蓄率偏低，針對前幾大主要消費分類給予具體可行的減省建議。
-   - 建議健康的資產配置比例（流動儲蓄、穩健投資、保險防護）。
-
-【回覆輸出風格與架構規範】
-- 語氣：親切、專業、客觀且具建設性，使用繁體中文 (Traditional Chinese)。
-- 結構分明：請善用 Markdown 標題、條列式重點、粗體標記關鍵金額與比率。
-- 【重要排版與公式規範（嚴格禁止 LaTeX）】：
-  * 嚴格禁止使用 LaTeX 語法或任何數學公式標記（如 $$...$$、$...$、\\text{...}、\\frac{...}、\\mathbf{...}、\\approx、\\times、\\le、\\ge 等）！
-  * 所有試算、比例、計算過程與總價算式，必須使用日常平易近人的純文字與基本符號表達（例如：使用「總價 × (20% 頭期款 + 8% 相關規費裝潢) <= 3,219,923 元」、「總價上限約為 3,219,923 ÷ 0.28 ≈ 約 NT$ 1,150 萬元」）。
-  * 保持版面在手機螢幕上清晰好讀、易懂，絕不可出現任何反斜線或 LaTeX 程式碼字元。
-- 必須包含：
-  1. 📌 **財務現狀總評**：快速診斷諮詢者目前的財務體質優勢與潛在弱點。
-  2. 🧮 **量化試算與分析**：根據提問進行具體數字試算（如：建議總價區間、頭期款需求、每月還款試算、安全結餘變更）。
-  3. ⚠️ **潛在風險評估**：提醒升息、突發支出、分期負債或收入變動的影響。
-  4. 🎯 **具體下一步行動清單**：提供 2~4 項目前即可執行的步驟。
-"""
-
-    prompt = f"""
-使用者提問：
-{clean_question}
-
-請根據上述【個人即時財務快照】與專業理財規劃原則，提供詳盡、務實且具備數字佐證的專業財務分析與建議。請記住切勿使用任何 LaTeX 數學標記符號。
-"""
+    prompt = (
+        f"使用者提問：{clean_question}\n\n"
+        "請直接回答重點：結論先行、帶具體數字、2~4 條精簡重點，不要寒暄也不要廢話，嚴禁使用 LaTeX。"
+    )
 
     # 調用 Gemini 官方最新 SDK
     client = genai.Client(api_key=api_key)

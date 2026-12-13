@@ -3,7 +3,7 @@ import SwiftUI
 enum AppConstants {
     static let defaultServerURL = "https://hero-account-book-leo.fly.dev"
     static let appDisplayName = "英雄記帳"
-    static let appVersion = "3.5.18 Native"
+    static let appVersion = "3.5.19 Native"
     static let oauthCallbackScheme = "heroaccountbook"
 
     enum StorageKeys {
@@ -243,8 +243,8 @@ struct ThemePalette {
         (isCourageTheme && courageActive) ? "電腦正在計算中..." : "正在分析您的財務指標..."
     }
 
-    static let courageWelcomeMessage = "想問什麼財務問題就快敲鍵盤吧，小笨狗！"
-    static let midnightWelcomeMessage = "您好，我是您的 AI 財務顧問。我已同步您雲端即時的淨資產、收支明細與現金流數據，歡迎隨時提問或點擊上方建議問題進行財務健檢。"
+    static let courageWelcomeMessage = "有什麼財務問題快問，少廢話，我直接給重點！"
+    static let midnightWelcomeMessage = "已同步最新收支與淨資產，直接提問即可，我會直講重點。"
 
     var advisorWelcomeMessage: String {
         isCourageTheme ? Self.courageWelcomeMessage : Self.midnightWelcomeMessage

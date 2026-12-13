@@ -60,11 +60,15 @@ struct DashboardView: View {
                     HStack(spacing: 6) {
                         Circle()
                             .fill(store.isOnline ? Color.green : Color.orange)
-                            .frame(width: 8, height: 8)
-                        Text(store.isSyncing ? "同步中..." : (store.isOnline ? "Fly.io 已連線" : "離線快取"))
-                            .font(.caption.weight(.medium))
-                            .foregroundColor(.secondary)
+                            .frame(width: 7, height: 7)
+                        Text(store.isSyncing ? "同步中" : (store.isOnline ? "雲端已連線" : "離線快取"))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(.white.opacity(0.85))
                     }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Color.white.opacity(0.07))
+                    .clipShape(Capsule())
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 12) {

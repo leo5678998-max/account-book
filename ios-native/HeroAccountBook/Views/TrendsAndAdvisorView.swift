@@ -1,5 +1,6 @@
 import SwiftUI
 import Charts
+import UIKit
 
 struct TrendsAndAdvisorView: View {
     @EnvironmentObject var store: AppStore
@@ -23,13 +24,17 @@ struct TrendsAndAdvisorView: View {
     @State private var isAskingAdvisor = false
     @State private var expandedMonths: Set<String> = []
 
-    private var quickQuestions: [String] {
+    private var quickQuestions: [(label: String, prompt: String)] {
         [
-            store.palette.isCourageTheme
-                ? "幫我毒舌檢視這個月的消費漏洞！"
-                : "幫我檢視這個月有哪些可優化的支出項目？",
-            "以我目前的儲蓄率，多久能存到下一桶金？",
-            "評估我的固定開銷佔收入比例是否健康？"
+            (
+                label: "本月消費漏洞",
+                prompt: store.palette.isCourageTheme
+                    ? "直接指出我這個月最大的消費漏洞與改進重點"
+                    : "直接指出這個月最該縮減的開銷項目與金額"
+            ),
+            (label: "存下一桶金", prompt: "以我目前的儲蓄率，多久能存到下一桶金？"),
+            (label: "固定開銷健檢", prompt: "我的固定開銷佔收入比例是否健康？"),
+            (label: "月底可花額度", prompt: "以本月目前收支來看，月底前安全可花預算還剩多少？")
         ]
     }
 
@@ -120,10 +125,15 @@ struct TrendsAndAdvisorView: View {
     }
 
     private func kpiBox(title: String, value: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption2)
-                .foregroundColor(.secondary)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(color)
+                    .frame(width: 6, height: 6)
+                Text(title)
+                    .font(.caption2.weight(.medium))
+                    .foregroundColor(.secondary)
+            }
             Text(value)
                 .font(.headline.weight(.bold))
                 .foregroundColor(color)
@@ -132,14 +142,29 @@ struct TrendsAndAdvisorView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(store.palette.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(store.palette.cardBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(store.palette.cardBorder, lineWidth: 1)
+                )
+        )
     }
 
     private func incomeVsExpenseChartCard(_ items: [MonthlyTrendItem]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(store.isExpenseOnlyMode ? "各月消費支出趨勢" : "各月收支對比")
-                .font(.subheadline.weight(.bold))
+            HStack {
+                Text(store.isExpenseOnlyMode ? "各月消費支出趨勢" : "各月收支對比")
+                    .font(.subheadline.weight(.bold))
+                Spacer()
+                HStack(spacing: 10) {
+                    if !store.isExpenseOnlyMode {
+                        chartLegendDot(title: "收入", color: AppConstants.TransactionType.income.tintColor)
+                    }
+                    chartLegendDot(title: "支出", color: AppConstants.TransactionType.expense.tintColor)
+                }
+            }
 
             Chart {
                 ForEach(items) { item in
@@ -163,8 +188,25 @@ struct TrendsAndAdvisorView: View {
             .frame(height: 200)
         }
         .padding(16)
-        .background(store.palette.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(store.palette.cardBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(store.palette.cardBorder, lineWidth: 1)
+                )
+        )
+    }
+
+    private func chartLegendDot(title: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+            Text(title)
+                .font(.caption2.weight(.medium))
+                .foregroundColor(.secondary)
+        }
     }
 
     private func netWorthTrajectoryCard(_ items: [MonthlyTrendItem]) -> some View {
@@ -190,8 +232,14 @@ struct TrendsAndAdvisorView: View {
             .frame(height: 180)
         }
         .padding(16)
-        .background(store.palette.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(store.palette.cardBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(store.palette.cardBorder, lineWidth: 1)
+                )
+        )
     }
 
     private func monthlyBreakdownCard(_ items: [MonthlyTrendItem]) -> some View {
@@ -345,119 +393,261 @@ struct TrendsAndAdvisorView: View {
             }
         }
         .padding(16)
-        .background(store.palette.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(store.palette.cardBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(store.palette.cardBorder, lineWidth: 1)
+                )
+        )
     }
 
     // MARK: - AI Advisor Chat View
 
     private var advisorChatContent: some View {
         VStack(spacing: 0) {
+            // Compact Advisor Header Bar
             HStack(spacing: 12) {
                 ThemeArtworkBadge(
                     style: store.themeStyle,
                     courageImageName: "CourageComputer",
                     modernSystemImage: "brain.head.profile",
-                    size: 44,
-                    cornerRadius: 10
+                    size: 40,
+                    cornerRadius: 11,
+                    showBorder: true
                 )
                 VStack(alignment: .leading, spacing: 2) {
                     Text(store.palette.advisorHeaderTitle(courageActive: store.courageAdvisorMode))
                         .font(.subheadline.weight(.bold))
-                    Text("自動結合您雲端真實淨資產與收支快照量化分析")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(.white)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(Color.green)
+                            .frame(width: 6, height: 6)
+                        Text("精簡重點模式 · 已同步即時收支快照")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
                 }
                 Spacer()
+                if store.advisorMessages.count > 1 {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation {
+                            store.resetAdvisorConversation()
+                        }
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.caption.weight(.bold))
+                            .foregroundColor(.secondary)
+                            .frame(width: 30, height: 30)
+                            .background(Color.white.opacity(0.07))
+                            .clipShape(Circle())
+                    }
+                    .accessibilityLabel("重置對話")
+                }
                 if store.palette.isCourageTheme {
                     Toggle("", isOn: $store.courageAdvisorMode)
                         .labelsHidden()
+                        .scaleEffect(0.85)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(store.palette.cardBackground)
+            .overlay(
+                Rectangle()
+                    .fill(store.palette.cardBorder)
+                    .frame(height: 0.5),
+                alignment: .bottom
+            )
 
+            // Messages List
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 12) {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(quickQuestions, id: \.self) { q in
-                                    Button {
-                                        sendQuestion(q)
-                                    } label: {
-                                        Text(q)
-                                            .font(.caption)
-                                            .padding(.horizontal, 12)
-                                            .padding(.vertical, 7)
-                                            .background(store.palette.cardBackground)
-                                            .foregroundColor(store.palette.accent)
-                                            .clipShape(Capsule())
-                                    }
-                                    .disabled(isAskingAdvisor)
-                                }
-                            }
-                        }
-
                         ForEach(store.advisorMessages) { msg in
-                            HStack {
-                                if msg.role == "user" { Spacer(minLength: 40) }
-                                Text(msg.content)
-                                    .font(.subheadline)
-                                    .padding(12)
-                                    .background(msg.role == "user" ? store.palette.accent : store.palette.cardBackground)
-                                    .foregroundColor(.white)
-                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                if msg.role != "user" { Spacer(minLength: 40) }
-                            }
-                            .id(msg.id)
+                            advisorMessageBubble(msg)
+                                .id(msg.id)
                         }
 
                         if isAskingAdvisor {
-                            HStack {
+                            HStack(spacing: 10) {
                                 ProgressView()
-                                    .padding(.trailing, 6)
+                                    .tint(store.palette.accent)
+                                    .scaleEffect(0.85)
                                 Text(store.palette.advisorLoadingText(courageActive: store.courageAdvisorMode))
-                                    .font(.caption)
+                                    .font(.caption.weight(.medium))
                                     .foregroundColor(.secondary)
-                                Spacer()
+                                Spacer(minLength: 0)
                             }
-                            .padding(.horizontal, 8)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(store.palette.cardBackground)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .stroke(store.palette.cardBorder, lineWidth: 1)
+                                    )
+                            )
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.trailing, 48)
                         }
                     }
-                    .padding(16)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 14)
                 }
                 .onChange(of: store.advisorMessages.count) { _ in
                     if let lastId = store.advisorMessages.last?.id {
-                        withAnimation {
+                        withAnimation(.easeOut(duration: 0.22)) {
                             proxy.scrollTo(lastId, anchor: .bottom)
                         }
                     }
                 }
             }
 
-            HStack(spacing: 10) {
-                TextField("詢問理財建議、購屋預算或收支診斷...", text: $questionInput)
-                    .textFieldStyle(.roundedBorder)
-                Button {
-                    sendQuestion(questionInput)
-                } label: {
-                    Image(systemName: "paperplane.fill")
-                        .font(.system(size: 16, weight: .bold))
-                        .padding(10)
-                        .background(store.palette.accent)
-                        .foregroundColor(.white)
-                        .clipShape(Circle())
+            // Quick-Ask Chips + Modern Pill Composer
+            VStack(spacing: 8) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(quickQuestions, id: \.label) { q in
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                sendQuestion(q.prompt)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "sparkles")
+                                        .font(.system(size: 10, weight: .bold))
+                                    Text(q.label)
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(store.palette.accent.opacity(0.14))
+                                .foregroundColor(store.palette.accent)
+                                .clipShape(Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .stroke(store.palette.accent.opacity(0.35), lineWidth: 0.8)
+                                )
+                            }
+                            .disabled(isAskingAdvisor)
+                        }
+                    }
+                    .padding(.horizontal, 14)
                 }
-                .disabled(isAskingAdvisor || questionInput.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                let canSend = !isAskingAdvisor && !questionInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                HStack(alignment: .bottom, spacing: 8) {
+                    TextField("問理財、預算或消費診斷...", text: $questionInput, axis: .vertical)
+                        .lineLimit(1...4)
+                        .font(.subheadline)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .fill(store.palette.backgroundPrimary)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                        .stroke(store.palette.cardBorder, lineWidth: 1)
+                                )
+                        )
+
+                    Button {
+                        UIApplication.hideKeyboard()
+                        sendQuestion(questionInput)
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 16, weight: .bold))
+                            .frame(width: 38, height: 38)
+                            .background(canSend ? store.palette.accent : Color.white.opacity(0.1))
+                            .foregroundColor(canSend ? .white : .secondary)
+                            .clipShape(Circle())
+                    }
+                    .disabled(!canSend)
+                }
+                .padding(.horizontal, 14)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
             .background(store.palette.cardBackground)
+            .overlay(
+                Rectangle()
+                    .fill(store.palette.cardBorder)
+                    .frame(height: 0.5),
+                alignment: .top
+            )
         }
         .dismissKeyboardOnTapOutside()
+    }
+
+    private func advisorMessageBubble(_ msg: AdvisorHistoryMessage) -> some View {
+        let isUser = msg.role == "user"
+        return HStack(alignment: .bottom, spacing: 8) {
+            if isUser { Spacer(minLength: 42) }
+
+            VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
+                renderMarkdownText(msg.content)
+                    .font(.subheadline)
+                    .lineSpacing(4)
+                    .foregroundColor(.white)
+                    .textSelection(.enabled)
+
+                if !isUser && msg.content.count > 20 {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Button {
+                            UIPasteboard.general.string = msg.content
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            store.showBanner("已複製 AI 分析重點")
+                        } label: {
+                            Label("複製", systemImage: "doc.on.doc")
+                                .font(.caption2.weight(.medium))
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(
+                        isUser
+                            ? LinearGradient(
+                                colors: [store.palette.accent, store.palette.accent.opacity(0.82)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                            : LinearGradient(
+                                colors: [store.palette.cardBackground, store.palette.cardBackground],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(isUser ? Color.clear : store.palette.cardBorder, lineWidth: 1)
+                    )
+            )
+
+            if !isUser { Spacer(minLength: 28) }
+        }
+    }
+
+    private func renderMarkdownText(_ raw: String) -> Text {
+        if let attributed = try? AttributedString(
+            markdown: raw,
+            options: AttributedString.MarkdownParsingOptions(
+                interpretedSyntax: .inlineOnlyPreservingWhitespace
+            )
+        ) {
+            return Text(attributed)
+        }
+        return Text(raw)
     }
 
     private func sendQuestion(_ q: String) {
