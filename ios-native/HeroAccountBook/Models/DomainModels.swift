@@ -100,7 +100,14 @@ struct Transaction: Codable, Identifiable, Equatable {
     var target_account_id: Int?
     var category: String
     var description: String?
-    var date: String
+    var date: String {
+        didSet {
+            let computed = Self.computeDateCache(from: date)
+            cachedParsedDate = computed.parsed
+            cachedDayKey = computed.dayKey
+            cachedDisplayDateTime = computed.displayDateTime
+        }
+    }
     var bill_id: Int?
     var related_transaction_id: Int?
     var affects_balance: Bool?
@@ -108,12 +115,105 @@ struct Transaction: Codable, Identifiable, Equatable {
     var installment_plan_id: Int?
     var installment_period: Int?
 
+    private var cachedParsedDate: Date
+    private var cachedDayKey: String
+    private var cachedDisplayDateTime: String
+
+    private enum CodingKeys: String, CodingKey {
+        case id, amount, currency, original_amount, exchange_rate, tx_type
+        case account_id, target_account_id, category, description, date
+        case bill_id, related_transaction_id, affects_balance, is_reconciled
+        case installment_plan_id, installment_period
+    }
+
+    init(
+        id: Int,
+        amount: Double,
+        currency: String? = "TWD",
+        original_amount: Double? = nil,
+        exchange_rate: Double? = 1.0,
+        tx_type: String,
+        account_id: Int,
+        target_account_id: Int? = nil,
+        category: String,
+        description: String? = nil,
+        date: String,
+        bill_id: Int? = nil,
+        related_transaction_id: Int? = nil,
+        affects_balance: Bool? = true,
+        is_reconciled: Bool? = false,
+        installment_plan_id: Int? = nil,
+        installment_period: Int? = nil
+    ) {
+        self.id = id
+        self.amount = amount
+        self.currency = currency
+        self.original_amount = original_amount
+        self.exchange_rate = exchange_rate
+        self.tx_type = tx_type
+        self.account_id = account_id
+        self.target_account_id = target_account_id
+        self.category = category
+        self.description = description
+        self.date = date
+        self.bill_id = bill_id
+        self.related_transaction_id = related_transaction_id
+        self.affects_balance = affects_balance
+        self.is_reconciled = is_reconciled
+        self.installment_plan_id = installment_plan_id
+        self.installment_period = installment_period
+        let computed = Self.computeDateCache(from: date)
+        self.cachedParsedDate = computed.parsed
+        self.cachedDayKey = computed.dayKey
+        self.cachedDisplayDateTime = computed.displayDateTime
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        amount = try c.decode(Double.self, forKey: .amount)
+        currency = try c.decodeIfPresent(String.self, forKey: .currency)
+        original_amount = try c.decodeIfPresent(Double.self, forKey: .original_amount)
+        exchange_rate = try c.decodeIfPresent(Double.self, forKey: .exchange_rate)
+        tx_type = try c.decode(String.self, forKey: .tx_type)
+        account_id = try c.decode(Int.self, forKey: .account_id)
+        target_account_id = try c.decodeIfPresent(Int.self, forKey: .target_account_id)
+        category = try c.decode(String.self, forKey: .category)
+        description = try c.decodeIfPresent(String.self, forKey: .description)
+        date = try c.decode(String.self, forKey: .date)
+        bill_id = try c.decodeIfPresent(Int.self, forKey: .bill_id)
+        related_transaction_id = try c.decodeIfPresent(Int.self, forKey: .related_transaction_id)
+        affects_balance = try c.decodeIfPresent(Bool.self, forKey: .affects_balance)
+        is_reconciled = try c.decodeIfPresent(Bool.self, forKey: .is_reconciled)
+        installment_plan_id = try c.decodeIfPresent(Int.self, forKey: .installment_plan_id)
+        installment_period = try c.decodeIfPresent(Int.self, forKey: .installment_period)
+        let computed = Self.computeDateCache(from: date)
+        cachedParsedDate = computed.parsed
+        cachedDayKey = computed.dayKey
+        cachedDisplayDateTime = computed.displayDateTime
+    }
+
+    private static func computeDateCache(from rawDate: String) -> (parsed: Date, dayKey: String, displayDateTime: String) {
+        let parsed = Formatters.parseDate(rawDate) ?? .distantPast
+        let dayKey = parsed != .distantPast ? Formatters.toAPIDateOnly(parsed) : String(rawDate.prefix(10))
+        let display = parsed != .distantPast ? Formatters.displayDateTime(rawDate) : rawDate
+        return (parsed, dayKey, display)
+    }
+
     var typeEnum: AppConstants.TransactionType {
         AppConstants.TransactionType(rawValue: tx_type.uppercased()) ?? .expense
     }
 
     var parsedDate: Date {
-        Formatters.parseDate(date) ?? .distantPast
+        cachedParsedDate
+    }
+
+    var dayKey: String {
+        cachedDayKey
+    }
+
+    var displayDateTimeText: String {
+        cachedDisplayDateTime
     }
 
     var yearMonth: String {

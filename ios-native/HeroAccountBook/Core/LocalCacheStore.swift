@@ -19,6 +19,7 @@ struct CachedAppSnapshot: Codable {
 final class LocalCacheStore {
     static let shared = LocalCacheStore()
     private let fileName = "hero_account_book_snapshot_v3.json"
+    private let ioQueue = DispatchQueue(label: "com.hero.accountbook.localcache", qos: .utility)
 
     private var fileURL: URL {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
@@ -38,15 +39,21 @@ final class LocalCacheStore {
     }
 
     func save(_ snapshot: CachedAppSnapshot) {
-        do {
-            let data = try JSONEncoder().encode(snapshot)
-            try data.write(to: fileURL, options: [.atomic])
-        } catch {
-            // Silently ignore local disk write race errors
+        let targetURL = fileURL
+        ioQueue.async {
+            do {
+                let data = try JSONEncoder().encode(snapshot)
+                try data.write(to: targetURL, options: [.atomic])
+            } catch {
+                // Silently ignore local disk write race errors
+            }
         }
     }
 
     func clear() {
-        try? FileManager.default.removeItem(at: fileURL)
+        let targetURL = fileURL
+        ioQueue.async {
+            try? FileManager.default.removeItem(at: targetURL)
+        }
     }
 }

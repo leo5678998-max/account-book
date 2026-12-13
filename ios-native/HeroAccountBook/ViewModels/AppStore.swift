@@ -4,12 +4,20 @@ import SwiftUI
 @MainActor
 final class AppStore: ObservableObject {
     // MARK: - Published State
-    @Published var accounts: [Account] = []
-    @Published var transactions: [Transaction] = []
-    @Published var bills: [Bill] = []
+    @Published var accounts: [Account] = [] {
+        didSet { recomputeAccountSummaries() }
+    }
+    @Published var transactions: [Transaction] = [] {
+        didSet { recomputeTransactionSummaries() }
+    }
+    @Published var bills: [Bill] = [] {
+        didSet { recomputeBillSummaries() }
+    }
     @Published var recurringSummary: RecurringExpenseSummary = RecurringExpenseSummary()
     @Published var stockPortfolio: StockPortfolioSummary = StockPortfolioSummary()
-    @Published var installments: [InstallmentPlan] = []
+    @Published var installments: [InstallmentPlan] = [] {
+        didSet { recomputeInstallmentSummaries() }
+    }
     @Published var categories: [String] = AppConstants.defaultCategories
     @Published var categoryRules: [String: String] = [:]
     @Published var monthlyTrends: MonthlyTrendsResponse?
@@ -72,77 +80,29 @@ final class AppStore: ObservableObject {
         ThemePalette(style: themeStyle)
     }
 
-    // MARK: - Computed Financial Summaries
+    // MARK: - Precomputed Financial Summaries (Updated on array mutation, O(1) read in Views)
 
-    var liquidCashBalance: Double {
-        accounts
-            .filter { $0.typeEnum != .credit }
-            .reduce(0.0) { $0 + $1.balance }
-    }
-
-    var unpaidBillsTotal: Double {
-        bills
-            .filter { !$0.isPaid }
-            .reduce(0.0) { $0 + $1.total_amount }
-    }
-
-    var pendingBillsCount: Int {
-        bills.filter { !$0.isPaid }.count
-    }
+    private(set) var liquidCashBalance: Double = 0
+    private(set) var unpaidBillsTotal: Double = 0
+    private(set) var pendingBillsCount: Int = 0
+    private(set) var installmentsRemainingTotal: Double = 0
+    private(set) var currentMonthExpense: Double = 0
+    private(set) var currentMonthIncome: Double = 0
+    private(set) var todayExpense: Double = 0
+    private(set) var currentMonthExpenseCount: Int = 0
+    private(set) var currentMonthTopCategories: [(category: String, amount: Double, pct: Double)] = []
+    private var accountNameById: [Int: String] = [:]
 
     var netWorth: Double {
         liquidCashBalance + stockPortfolio.total_market_value_twd - installmentsRemainingTotal
-    }
-
-    var installmentsRemainingTotal: Double {
-        installments
-            .filter { $0.status.uppercased() == "ACTIVE" }
-            .reduce(0.0) { $0 + $1.remaining_amount }
     }
 
     var currentMonthKey: String {
         Formatters.yearMonthString(Date())
     }
 
-    var currentMonthExpense: Double {
-        transactions
-            .filter { $0.yearMonth == currentMonthKey && $0.typeEnum == .expense }
-            .reduce(0.0) { $0 + $1.amount }
-    }
-
-    var currentMonthIncome: Double {
-        transactions
-            .filter { $0.yearMonth == currentMonthKey && ($0.typeEnum == .income || $0.typeEnum == .refund) }
-            .reduce(0.0) { $0 + $1.amount }
-    }
-
     var currentMonthNet: Double {
         currentMonthIncome - currentMonthExpense
-    }
-
-    var todayExpense: Double {
-        let todayPrefix = Formatters.toAPIDateOnly(Date())
-        return transactions
-            .filter { $0.date.hasPrefix(todayPrefix) && $0.typeEnum == .expense }
-            .reduce(0.0) { $0 + $1.amount }
-    }
-
-    var currentMonthExpenseCount: Int {
-        transactions.filter { $0.yearMonth == currentMonthKey && $0.typeEnum == .expense }.count
-    }
-
-    var currentMonthTopCategories: [(category: String, amount: Double, pct: Double)] {
-        let monthExpenses = transactions.filter { $0.yearMonth == currentMonthKey && $0.typeEnum == .expense }
-        let total = monthExpenses.reduce(0.0) { $0 + $1.amount }
-        guard total > 0 else { return [] }
-        var grouped: [String: Double] = [:]
-        for tx in monthExpenses {
-            grouped[tx.category, default: 0] += tx.amount
-        }
-        return grouped
-            .sorted { $0.value > $1.value }
-            .prefix(3)
-            .map { (category: $0.key, amount: $0.value, pct: ($0.value / total) * 100.0) }
     }
 
     var isExpenseOnlyMode: Bool {
@@ -151,7 +111,94 @@ final class AppStore: ObservableObject {
 
     func accountName(for id: Int?) -> String {
         guard let id = id else { return "未指定帳戶" }
-        return accounts.first(where: { $0.id == id })?.name ?? "帳戶 #\(id)"
+        return accountNameById[id] ?? "帳戶 #\(id)"
+    }
+
+    private func recomputeAccountSummaries() {
+        var cash: Double = 0
+        var nameMap: [Int: String] = Dictionary(minimumCapacity: accounts.count)
+        for acc in accounts {
+            nameMap[acc.id] = acc.name
+            if acc.typeEnum != .credit {
+                cash += acc.balance
+            }
+        }
+        liquidCashBalance = cash
+        accountNameById = nameMap
+    }
+
+    private func recomputeBillSummaries() {
+        var unpaidTotal: Double = 0
+        var pendingCount = 0
+        for bill in bills where !bill.isPaid {
+            unpaidTotal += bill.total_amount
+            pendingCount += 1
+        }
+        unpaidBillsTotal = unpaidTotal
+        pendingBillsCount = pendingCount
+    }
+
+    private func recomputeInstallmentSummaries() {
+        var remaining: Double = 0
+        for plan in installments where plan.status.uppercased() == "ACTIVE" {
+            remaining += plan.remaining_amount
+        }
+        installmentsRemainingTotal = remaining
+    }
+
+    private func recomputeTransactionSummaries() {
+        let now = Date()
+        let monthKey = Formatters.yearMonthString(now)
+        let todayPrefix = Formatters.toAPIDateOnly(now)
+
+        var monthExpense: Double = 0
+        var monthIncome: Double = 0
+        var dayExpense: Double = 0
+        var monthExpCount = 0
+        var groupedCategories: [String: Double] = [:]
+
+        for tx in transactions {
+            let txType = tx.typeEnum
+            let inCurrentMonth = tx.yearMonth == monthKey
+
+            if inCurrentMonth {
+                switch txType {
+                case .expense:
+                    monthExpense += tx.amount
+                    monthExpCount += 1
+                    groupedCategories[tx.category, default: 0] += tx.amount
+                case .income, .refund:
+                    monthIncome += tx.amount
+                case .transfer:
+                    break
+                }
+            }
+
+            if txType == .expense && tx.dayKey == todayPrefix {
+                dayExpense += tx.amount
+            }
+        }
+
+        currentMonthExpense = monthExpense
+        currentMonthIncome = monthIncome
+        todayExpense = dayExpense
+        currentMonthExpenseCount = monthExpCount
+
+        if monthExpense > 0 {
+            currentMonthTopCategories = groupedCategories
+                .sorted { $0.value > $1.value }
+                .prefix(3)
+                .map { (category: $0.key, amount: $0.value, pct: ($0.value / monthExpense) * 100.0) }
+        } else {
+            currentMonthTopCategories = []
+        }
+    }
+
+    private func recomputeAllSummaries() {
+        recomputeAccountSummaries()
+        recomputeBillSummaries()
+        recomputeInstallmentSummaries()
+        recomputeTransactionSummaries()
     }
 
     // MARK: - Initialization
@@ -181,6 +228,7 @@ final class AppStore: ObservableObject {
         } else {
             loadFromLocalCache()
         }
+        recomputeAllSummaries()
 
         advisorMessages = [
             AdvisorHistoryMessage(
@@ -629,11 +677,37 @@ final class AppStore: ObservableObject {
 
     // MARK: - Accounts CRUD
 
+    private func syncAccountsAndBillsInBackground(includeTransactions: Bool = false) async {
+        async let accTask: [Account]? = fetchOptional("/api/accounts")
+        async let billTask: [Bill]? = fetchOptional("/api/bills")
+        async let txTask: [Transaction]? = includeTransactions ? fetchOptional("/api/transactions") : nil
+
+        let (fetchedAccounts, fetchedBills, fetchedTransactions) = await (accTask, billTask, txTask)
+        if let fetchedAccounts { self.accounts = fetchedAccounts }
+        if let fetchedBills { self.bills = fetchedBills }
+        if let fetchedTransactions {
+            self.transactions = fetchedTransactions.sorted { $0.parsedDate > $1.parsedDate }
+        }
+        self.lastSyncedText = "雲端已同步 \(Formatters.displayDateTime(Formatters.toAPIDateTime(Date())))"
+        persistCache()
+    }
+
+    private func syncRecurringInBackground() async {
+        if let summary: RecurringExpenseSummary = await fetchOptional("/api/recurring-expenses") {
+            self.recurringSummary = summary
+            persistCache()
+        }
+    }
+
     func createAccount(_ req: AccountCreateRequest) async -> Bool {
         do {
-            let _: Account = try await APIClient.shared.requestWithBody("/api/accounts", method: "POST", body: req)
-            await refreshAll(silent: true)
+            let created: Account = try await APIClient.shared.requestWithBody("/api/accounts", method: "POST", body: req)
+            accounts.append(created)
+            persistCache()
             showBanner("已新增帳戶【\(req.name)】")
+            Task { [weak self] in
+                await self?.syncAccountsAndBillsInBackground()
+            }
             return true
         } catch {
             showBanner("新增帳戶失敗：\(error.localizedDescription)", isError: true)
@@ -643,9 +717,17 @@ final class AppStore: ObservableObject {
 
     func updateAccount(id: Int, req: AccountUpdateRequest) async -> Bool {
         do {
-            let _: Account = try await APIClient.shared.requestWithBody("/api/accounts/\(id)", method: "PUT", body: req)
-            await refreshAll(silent: true)
+            let updated: Account = try await APIClient.shared.requestWithBody("/api/accounts/\(id)", method: "PUT", body: req)
+            if let idx = accounts.firstIndex(where: { $0.id == id }) {
+                accounts[idx] = updated
+            } else {
+                accounts.append(updated)
+            }
+            persistCache()
             showBanner("帳戶資料已更新")
+            Task { [weak self] in
+                await self?.syncAccountsAndBillsInBackground()
+            }
             return true
         } catch {
             showBanner("更新帳戶失敗：\(error.localizedDescription)", isError: true)
@@ -656,8 +738,12 @@ final class AppStore: ObservableObject {
     func deleteAccount(id: Int) async {
         do {
             let _: GenericActionResponse = try await APIClient.shared.request("/api/accounts/\(id)", method: "DELETE")
-            await refreshAll(silent: true)
+            accounts.removeAll { $0.id == id }
+            persistCache()
             showBanner("帳戶已刪除")
+            Task { [weak self] in
+                await self?.syncAccountsAndBillsInBackground()
+            }
         } catch {
             showBanner("刪除帳戶失敗：\(error.localizedDescription)", isError: true)
         }
@@ -672,8 +758,19 @@ final class AppStore: ObservableObject {
         }
         do {
             let res: GenericActionResponse = try await APIClient.shared.request(path, method: "POST")
-            await refreshAll(silent: true)
+            if let idx = bills.firstIndex(where: { $0.id == bill.id }) {
+                bills[idx].status = AppConstants.BillStatus.paid
+                bills[idx].paid_date = Formatters.toAPIDateOnly(Date())
+            }
+            if let debitId = accountId ?? bill.debit_account_id,
+               let accIdx = accounts.firstIndex(where: { $0.id == debitId }) {
+                accounts[accIdx].balance -= bill.total_amount
+            }
+            persistCache()
             showBanner(res.message ?? "帳單已完成繳款扣帳")
+            Task { [weak self] in
+                await self?.syncAccountsAndBillsInBackground(includeTransactions: true)
+            }
         } catch {
             showBanner("繳款失敗：\(error.localizedDescription)", isError: true)
         }
@@ -693,9 +790,13 @@ final class AppStore: ObservableObject {
 
     func createRecurring(_ req: RecurringCreateRequest) async -> Bool {
         do {
-            let _: RecurringExpense = try await APIClient.shared.requestWithBody("/api/recurring-expenses", method: "POST", body: req)
-            await refreshAll(silent: true)
+            let created: RecurringExpense = try await APIClient.shared.requestWithBody("/api/recurring-expenses", method: "POST", body: req)
+            recurringSummary.items.append(created)
+            persistCache()
             showBanner("已新增固定開銷【\(req.name)】")
+            Task { [weak self] in
+                await self?.syncRecurringInBackground()
+            }
             return true
         } catch {
             showBanner("新增失敗：\(error.localizedDescription)", isError: true)
@@ -716,8 +817,12 @@ final class AppStore: ObservableObject {
     func deleteRecurring(_ item: RecurringExpense) async {
         do {
             let _: GenericActionResponse = try await APIClient.shared.request("/api/recurring-expenses/\(item.id)", method: "DELETE")
-            await refreshAll(silent: true)
+            recurringSummary.items.removeAll { $0.id == item.id }
+            persistCache()
             showBanner("已刪除固定開銷")
+            Task { [weak self] in
+                await self?.syncRecurringInBackground()
+            }
         } catch {
             showBanner("刪除失敗：\(error.localizedDescription)", isError: true)
         }

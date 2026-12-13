@@ -649,7 +649,7 @@ struct TransactionRowView: View {
                 Text(signedAmountText)
                     .font(.subheadline.weight(.bold))
                     .foregroundColor(tx.typeEnum.tintColor)
-                Text(Formatters.displayDateTime(tx.date))
+                Text(tx.displayDateTimeText)
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }

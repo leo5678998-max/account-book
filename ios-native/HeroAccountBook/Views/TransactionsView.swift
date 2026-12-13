@@ -13,10 +13,18 @@ struct TransactionsView: View {
 
     @State private var subTab: SubTab = .ledger
     @State private var searchText: String = ""
+    @State private var debouncedSearchText: String = ""
+    @State private var searchDebounceTask: Task<Void, Never>?
     @State private var selectedTypeFilter: String = "ALL"
     @State private var selectedMonth: String = "ALL"
     @State private var expandedDayKeys: Set<String> = [Formatters.toAPIDateOnly(Date())]
     @State private var showAddRecurringSheet = false
+
+    @State private var cachedGroups: [DailyTransactionGroup] = []
+    @State private var cachedAvailableMonths: [String] = ["ALL"]
+    @State private var cachedFilteredExpenseTotal: Double = 0
+    @State private var cachedFilteredIncomeTotal: Double = 0
+    @State private var cachedFilteredCount: Int = 0
 
     private struct DailyTransactionGroup: Identifiable {
         let id: String
@@ -24,20 +32,27 @@ struct TransactionsView: View {
         let transactions: [Transaction]
         let expenseTotal: Double
         let incomeTotal: Double
+        let isToday: Bool
+        let displayTitle: String
 
-        var isToday: Bool {
-            Calendar.current.isDateInToday(date)
-        }
+        init(id: String, date: Date, transactions: [Transaction], expenseTotal: Double, incomeTotal: Double) {
+            self.id = id
+            self.date = date
+            self.transactions = transactions
+            self.expenseTotal = expenseTotal
+            self.incomeTotal = incomeTotal
 
-        var displayTitle: String {
+            let cal = Calendar.current
+            let today = cal.isDateInToday(date)
+            self.isToday = today
             let monthDay = Self.monthDayFormatter.string(from: date)
-            if Calendar.current.isDateInToday(date) {
-                return "今天 · \(monthDay)"
+            if today {
+                self.displayTitle = "今天 · \(monthDay)"
+            } else if cal.isDateInYesterday(date) {
+                self.displayTitle = "昨天 · \(monthDay)"
+            } else {
+                self.displayTitle = Self.fullDateWeekdayFormatter.string(from: date)
             }
-            if Calendar.current.isDateInYesterday(date) {
-                return "昨天 · \(monthDay)"
-            }
-            return Self.fullDateWeekdayFormatter.string(from: date)
         }
 
         private static let monthDayFormatter: DateFormatter = {
@@ -55,25 +70,69 @@ struct TransactionsView: View {
         }()
     }
 
-    private func dayKey(for tx: Transaction) -> String {
-        if tx.parsedDate != .distantPast {
-            return Formatters.toAPIDateOnly(tx.parsedDate)
-        }
-        return String(tx.date.prefix(10))
-    }
+    private func rebuildLedgerCache() {
+        let trimmedQuery = debouncedSearchText.trimmingCharacters(in: .whitespaces).lowercased()
+        let hasQuery = !trimmedQuery.isEmpty
 
-    private var dailyGroups: [DailyTransactionGroup] {
-        let grouped = Dictionary(grouping: filteredTransactions) { dayKey(for: $0) }
-        return grouped.keys.sorted(by: >).map { key in
-            let dayTxs = (grouped[key] ?? []).sorted {
+        var monthsSet = Set<String>()
+        var groupedDict: [String: [Transaction]] = [:]
+        var totalExp: Double = 0
+        var totalInc: Double = 0
+        var matchedCount = 0
+
+        for tx in store.transactions {
+            let ym = tx.yearMonth
+            if !ym.isEmpty {
+                monthsSet.insert(ym)
+            }
+
+            if selectedTypeFilter != "ALL" && tx.tx_type.uppercased() != selectedTypeFilter {
+                continue
+            }
+            if selectedMonth != "ALL" && ym != selectedMonth {
+                continue
+            }
+            if hasQuery {
+                let desc = (tx.description ?? "").lowercased()
+                let cat = tx.category.lowercased()
+                let acc = store.accountName(for: tx.account_id).lowercased()
+                if !desc.contains(trimmedQuery) && !cat.contains(trimmedQuery) && !acc.contains(trimmedQuery) {
+                    continue
+                }
+            }
+
+            matchedCount += 1
+            switch tx.typeEnum {
+            case .expense:
+                totalExp += tx.amount
+            case .income, .refund:
+                totalInc += tx.amount
+            case .transfer:
+                break
+            }
+            groupedDict[tx.dayKey, default: []].append(tx)
+        }
+
+        let groups: [DailyTransactionGroup] = groupedDict.keys.sorted(by: >).map { key in
+            let dayTxs = (groupedDict[key] ?? []).sorted {
                 if $0.parsedDate != $1.parsedDate {
                     return $0.parsedDate > $1.parsedDate
                 }
                 return $0.id > $1.id
             }
             let representativeDate = dayTxs.first(where: { $0.parsedDate != .distantPast })?.parsedDate ?? .distantPast
-            let exp = dayTxs.filter { $0.typeEnum == .expense }.reduce(0) { $0 + $1.amount }
-            let inc = dayTxs.filter { $0.typeEnum == .income || $0.typeEnum == .refund }.reduce(0) { $0 + $1.amount }
+            var exp: Double = 0
+            var inc: Double = 0
+            for tx in dayTxs {
+                switch tx.typeEnum {
+                case .expense:
+                    exp += tx.amount
+                case .income, .refund:
+                    inc += tx.amount
+                case .transfer:
+                    break
+                }
+            }
             return DailyTransactionGroup(
                 id: key,
                 date: representativeDate,
@@ -82,10 +141,30 @@ struct TransactionsView: View {
                 incomeTotal: inc
             )
         }
+
+        cachedAvailableMonths = ["ALL"] + monthsSet.sorted(by: >)
+        cachedFilteredExpenseTotal = totalExp
+        cachedFilteredIncomeTotal = totalInc
+        cachedFilteredCount = matchedCount
+        cachedGroups = groups
+    }
+
+    private func scheduleSearchDebounce(_ newValue: String) {
+        searchDebounceTask?.cancel()
+        let trimmed = newValue.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty {
+            debouncedSearchText = ""
+            return
+        }
+        searchDebounceTask = Task {
+            try? await Task.sleep(nanoseconds: 160_000_000)
+            guard !Task.isCancelled else { return }
+            debouncedSearchText = newValue
+        }
     }
 
     private var allDaysExpanded: Bool {
-        !dailyGroups.isEmpty && dailyGroups.allSatisfy { expandedDayKeys.contains($0.id) }
+        !cachedGroups.isEmpty && cachedGroups.allSatisfy { expandedDayKeys.contains($0.id) }
     }
 
     private func toggleDay(_ key: String) {
@@ -103,43 +182,9 @@ struct TransactionsView: View {
             if allDaysExpanded {
                 expandedDayKeys = [Formatters.toAPIDateOnly(Date())]
             } else {
-                expandedDayKeys = Set(dailyGroups.map(\.id))
+                expandedDayKeys = Set(cachedGroups.map(\.id))
             }
         }
-    }
-
-    private var availableMonths: [String] {
-        let months = Set(store.transactions.map { $0.yearMonth }.filter { !$0.isEmpty })
-        return ["ALL"] + months.sorted(by: >)
-    }
-
-    private var filteredTransactions: [Transaction] {
-        store.transactions.filter { tx in
-            if selectedTypeFilter != "ALL" && tx.tx_type.uppercased() != selectedTypeFilter {
-                return false
-            }
-            if selectedMonth != "ALL" && tx.yearMonth != selectedMonth {
-                return false
-            }
-            if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
-                let q = searchText.lowercased()
-                let desc = (tx.description ?? "").lowercased()
-                let cat = tx.category.lowercased()
-                let acc = store.accountName(for: tx.account_id).lowercased()
-                if !desc.contains(q) && !cat.contains(q) && !acc.contains(q) {
-                    return false
-                }
-            }
-            return true
-        }
-    }
-
-    private var filteredExpenseTotal: Double {
-        filteredTransactions.filter { $0.typeEnum == .expense }.reduce(0) { $0 + $1.amount }
-    }
-
-    private var filteredIncomeTotal: Double {
-        filteredTransactions.filter { $0.typeEnum == .income || $0.typeEnum == .refund }.reduce(0) { $0 + $1.amount }
     }
 
     var body: some View {
@@ -205,7 +250,7 @@ struct TransactionsView: View {
                         Divider().frame(height: 18)
 
                         Menu {
-                            ForEach(availableMonths, id: \.self) { m in
+                            ForEach(cachedAvailableMonths, id: \.self) { m in
                                 Button(m == "ALL" ? "全部月份" : m) {
                                     selectedMonth = m
                                 }
@@ -228,16 +273,16 @@ struct TransactionsView: View {
                 }
 
                 HStack {
-                    Text("支 \(Formatters.twd(filteredExpenseTotal))")
+                    Text("支 \(Formatters.twd(cachedFilteredExpenseTotal))")
                         .font(.caption.weight(.semibold))
                         .foregroundColor(AppConstants.TransactionType.expense.tintColor)
                     Text("|")
                         .foregroundColor(.secondary)
-                    Text("收 \(Formatters.twd(filteredIncomeTotal))")
+                    Text("收 \(Formatters.twd(cachedFilteredIncomeTotal))")
                         .font(.caption.weight(.semibold))
                         .foregroundColor(AppConstants.TransactionType.income.tintColor)
                     Spacer()
-                    if !dailyGroups.isEmpty {
+                    if !cachedGroups.isEmpty {
                         Button {
                             toggleExpandAll()
                         } label: {
@@ -250,14 +295,14 @@ struct TransactionsView: View {
                                 .clipShape(Capsule())
                         }
                     }
-                    Text("\(filteredTransactions.count) 筆")
+                    Text("\(cachedFilteredCount) 筆")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
                 .padding(.horizontal, 16)
             }
 
-            if filteredTransactions.isEmpty {
+            if cachedFilteredCount == 0 {
                 Spacer()
                 VStack(spacing: 12) {
                     ThemeArtworkBadge(
@@ -281,9 +326,9 @@ struct TransactionsView: View {
                 .padding(24)
                 Spacer()
             } else {
-                let isSearching = !searchText.trimmingCharacters(in: .whitespaces).isEmpty
+                let isSearching = !debouncedSearchText.trimmingCharacters(in: .whitespaces).isEmpty
                 List {
-                    ForEach(dailyGroups) { group in
+                    ForEach(cachedGroups) { group in
                         let isExpanded = isSearching || expandedDayKeys.contains(group.id)
                         Section {
                             if isExpanded {
@@ -349,11 +394,35 @@ struct TransactionsView: View {
                 }
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
-                .searchable(text: $searchText, prompt: "搜尋說明、分類、帳戶...")
                 .refreshable {
                     await store.refreshAll(silent: false)
                 }
             }
+        }
+        .searchable(text: $searchText, prompt: "搜尋說明、分類、帳戶...")
+        .onAppear {
+            rebuildLedgerCache()
+        }
+        .onDisappear {
+            searchDebounceTask?.cancel()
+        }
+        .onChange(of: searchText) { newValue in
+            scheduleSearchDebounce(newValue)
+        }
+        .onChange(of: debouncedSearchText) { _ in
+            rebuildLedgerCache()
+        }
+        .onChange(of: selectedTypeFilter) { _ in
+            rebuildLedgerCache()
+        }
+        .onChange(of: selectedMonth) { _ in
+            rebuildLedgerCache()
+        }
+        .onChange(of: store.transactions) { _ in
+            rebuildLedgerCache()
+        }
+        .onChange(of: store.accounts) { _ in
+            rebuildLedgerCache()
         }
     }
 
