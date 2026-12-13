@@ -214,6 +214,34 @@ class TestAIAdvisorServiceAndEndpoints(unittest.TestCase):
         for row in data["months_data"]:
             self.assertGreaterEqual(row["month"], "2026-11")
 
+    def test_monthly_trends_does_not_double_count_real_income_with_base_salary(self):
+        """測試當月已有實記薪資或入帳收入（即使未標「薪資」）時，不得重複疊加設定基準月薪"""
+        from datetime import date
+        cur_month = date.today().strftime("%Y-%m")
+        save_setting(self.db, "BOOKKEEPING_START_MONTH", cur_month, user_id=self.user.id)
+        save_setting(self.db, "MONTHLY_SALARY", "73500", user_id=self.user.id)
+        save_setting(self.db, "AUTO_SALARY_INCOME_ENABLED", "true", user_id=self.user.id)
+
+        # 建立一筆同月實際入帳（描述僅寫「銀行入帳 / 收入」、分類「其他」）
+        tx_inc = Transaction(
+            user_id=self.user.id,
+            account_id=self.acc1.id,
+            amount=73500.0,
+            tx_type="INCOME",
+            category="其他",
+            description="銀行入帳 / 收入",
+            date=datetime.utcnow(),
+        )
+        self.db.add(tx_inc)
+        self.db.commit()
+
+        res = self.client.get("/api/analytics/monthly-trends?months=6", headers=self.auth_headers)
+        self.assertEqual(res.status_code, 200, res.text)
+        cur_row = next(r for r in res.json()["months_data"] if r["month"] == cur_month)
+        self.assertEqual(cur_row["income"], 73500.0)
+        self.assertEqual(cur_row["ledger_income"], 73500.0)
+        self.assertEqual(cur_row["estimated_salary_income"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

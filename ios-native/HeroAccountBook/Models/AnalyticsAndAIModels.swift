@@ -15,6 +15,8 @@ struct MonthlyTrendItem: Codable, Identifiable, Equatable {
     let label: String
     let full_label: String
     let income: Double
+    let ledger_income: Double?
+    let estimated_salary_income: Double?
     let expense: Double
     let net: Double
     let savings_rate: Double

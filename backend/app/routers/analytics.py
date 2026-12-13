@@ -13,6 +13,29 @@ from ..services.insurance_service import calculate_insurance_summary
 router = APIRouter(prefix="/api/analytics", tags=["Analytics"])
 
 
+SALARY_MATCH_TOKENS = ("薪資收入", "固定月薪", "薪資", "薪水", "月薪", "本薪", "薪俸", "發薪", "salary")
+SALARY_DETECTION_THRESHOLD_RATIO = 0.7
+
+
+def should_inject_estimated_salary(
+    app_usage_mode: str,
+    monthly_base_income: float,
+    ledger_income: float,
+    has_manual_salary_entry: bool,
+    auto_salary_enabled: bool,
+) -> bool:
+    """純邏輯：判斷特定月份是否應補入設定檔中的基準預估月薪，避免與實領流水帳或手動入帳重複加計。"""
+    if (app_usage_mode or "").upper() == "EXPENSE_ONLY":
+        return False
+    if monthly_base_income <= 0:
+        return False
+    if has_manual_salary_entry:
+        return False
+    if ledger_income > 0 and (not auto_salary_enabled or ledger_income >= monthly_base_income * SALARY_DETECTION_THRESHOLD_RATIO):
+        return False
+    return True
+
+
 @router.get("/monthly-trends")
 def get_monthly_trends(
     months: int = 6,
@@ -44,6 +67,8 @@ def get_monthly_trends(
 
     # 讀取使用者設定的基準薪資與法定扣繳設定
     start_month = get_setting(db, "BOOKKEEPING_START_MONTH", "2026-11", user_id=uid)
+    app_usage_mode = get_setting(db, "APP_USAGE_MODE", "FULL_ASSET", user_id=uid)
+    auto_salary_enabled = get_setting(db, "AUTO_SALARY_INCOME_ENABLED", "false", user_id=uid).lower() in ("true", "1")
     salary_str = get_setting(db, "MONTHLY_SALARY", "", user_id=uid)
     base_salary = float(salary_str) if salary_str else 0.0
 
@@ -123,6 +148,8 @@ def get_monthly_trends(
     monthly_stats = {
         m: {
             "income": 0.0,
+            "ledger_income": 0.0,
+            "estimated_salary_income": 0.0,
             "expense": 0.0,
             "categories": {}
         }
@@ -130,7 +157,6 @@ def get_monthly_trends(
     }
 
     # 判定手動流水帳中是否已記錄該月份的薪資（避免重複加計基準月薪）
-    SALARY_KEYWORDS = ("薪資收入", "固定月薪", "薪資", "薪水", "salary")
     manual_salary_months = set()
 
     for tx in txs:
@@ -143,9 +169,10 @@ def get_monthly_trends(
             amt = float(tx.amount or 0.0)
             if tx.tx_type == "INCOME":
                 monthly_stats[m_str]["income"] += amt
-                cat = tx.category or ""
-                desc = tx.description or ""
-                if cat in SALARY_KEYWORDS or any(kw in desc.lower() for kw in ("薪資", "固定月薪", "薪水")):
+                monthly_stats[m_str]["ledger_income"] += amt
+                cat = (tx.category or "").lower()
+                desc = (tx.description or "").lower()
+                if any(kw in cat or kw in desc for kw in SALARY_MATCH_TOKENS):
                     manual_salary_months.add(m_str)
             elif tx.tx_type == "EXPENSE":
                 monthly_stats[m_str]["expense"] += amt
@@ -168,9 +195,16 @@ def get_monthly_trends(
         if start_month and m < start_month:
             continue
 
-        # 若該月尚未手動記入薪資流水帳且有設定基準月薪，納入當月總收入
-        if m not in manual_salary_months and monthly_base_income > 0:
+        # 若該月尚未記入薪資流水帳且符合補入條件，納入當月基準月薪（避免與實記收入重複加計）
+        if should_inject_estimated_salary(
+            app_usage_mode=app_usage_mode,
+            monthly_base_income=monthly_base_income,
+            ledger_income=monthly_stats[m]["ledger_income"],
+            has_manual_salary_entry=(m in manual_salary_months),
+            auto_salary_enabled=auto_salary_enabled,
+        ):
             monthly_stats[m]["income"] += monthly_base_income
+            monthly_stats[m]["estimated_salary_income"] += monthly_base_income
 
         # 納入薪資法定扣繳項目（若開啟於圖表顯示扣繳）
         for cat_name, fee_amt in statutory_deductions.items():
@@ -264,6 +298,8 @@ def get_monthly_trends(
             "label": label,
             "full_label": full_label,
             "income": inc,
+            "ledger_income": round(stat["ledger_income"], 2),
+            "estimated_salary_income": round(stat["estimated_salary_income"], 2),
             "expense": exp,
             "net": net,
             "savings_rate": savings_rate,

@@ -209,7 +209,13 @@ struct TrendsAndAdvisorView: View {
                             .foregroundColor(item.net >= 0 ? store.palette.secondaryAccent : .orange)
                     }
                     HStack {
-                        Text("收 \(Formatters.compactTWD(item.income)) · 支 \(Formatters.compactTWD(item.expense))")
+                        let incomeText: String = {
+                            if let est = item.estimated_salary_income, est > 0 {
+                                return "收 \(Formatters.compactTWD(item.income)) (含預估月薪 \(Formatters.compactTWD(est)))"
+                            }
+                            return "收 \(Formatters.compactTWD(item.income))"
+                        }()
+                        Text("\(incomeText) · 支 \(Formatters.compactTWD(item.expense))")
                             .font(.caption2)
                             .foregroundColor(.secondary)
                         Spacer()
