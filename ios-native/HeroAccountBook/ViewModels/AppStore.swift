@@ -26,6 +26,7 @@ final class AppStore: ObservableObject {
 
     @Published var pendingOfflineTransactions: [PendingOfflineTransaction] = []
     @Published var isSyncing: Bool = false
+    @Published var isSyncingInvoices: Bool = false
     @Published var isRefreshingStocks: Bool = false
     @Published var isOnline: Bool = true
     @Published var lastSyncedText: String = "尚未同步"
@@ -952,6 +953,29 @@ final class AppStore: ObservableObject {
             showBanner("已換發新個人 Webhook 金鑰，舊金鑰已立即失效")
         } catch {
             showBanner("重設金鑰失敗：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func syncInvoicesFromMcp(days: Int = 30) async -> InvoiceSyncResponse? {
+        guard !isSyncingInvoices else { return nil }
+        isSyncingInvoices = true
+        defer { isSyncingInvoices = false }
+
+        do {
+            let res: InvoiceSyncResponse = try await APIClient.shared.requestWithBody(
+                "/api/invoices/sync",
+                method: "POST",
+                body: InvoiceSyncRequest(days: days)
+            )
+            await syncLedgerAfterMutation(refreshRules: false)
+            if let st: SettingsStatus = await fetchOptional("/api/settings") {
+                self.settingsStatus = st
+            }
+            showBanner(res.message)
+            return res
+        } catch {
+            showBanner("發票載具同步失敗：\(error.localizedDescription)", isError: true)
+            return nil
         }
     }
 

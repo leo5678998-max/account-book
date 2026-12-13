@@ -61,6 +61,8 @@ class Transaction(Base):
     affects_balance = Column(Boolean, default=True, nullable=False)
     installment_plan_id = Column(Integer, ForeignKey("installment_plans.id"), nullable=True) # 分期付款計畫 ID
     installment_period = Column(Integer, nullable=True) # 當前為第幾期 (例如 3)
+    invoice_number = Column(String(32), nullable=True, index=True) # 電子發票號碼 (防重複同步)
+    invoice_items_json = Column(Text, nullable=True) # 發票載具同步之商品品項明細 JSON
     created_at = Column(DateTime, default=datetime.utcnow)
 
     account = relationship("Account", foreign_keys=[account_id], back_populates="transactions")

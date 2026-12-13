@@ -7,13 +7,33 @@ from sqlalchemy.orm import Session
 
 from ..core.database import get_db
 from ..models import User, Account
-from ..schemas import SettingsUpdate, SettingsStatus
+from ..schemas import (
+    SettingsUpdate,
+    SettingsStatus,
+    InvoiceMcpTestRequest,
+    InvoiceMcpTestResponse,
+    InvoiceSyncRequest,
+    InvoiceSyncResponse,
+)
 from ..services.accounting_service import (
     get_setting,
     save_setting,
     get_default_debit_account,
     execute_auto_salary_credits
 )
+from ..services.onboarding_service import (
+    SETTING_INVOICE_MCP_ENABLED,
+    SETTING_INVOICE_MCP_URL,
+    SETTING_INVOICE_MCP_TOKEN,
+    SETTING_INVOICE_CASH_ACCOUNT_ID,
+    SETTING_INVOICE_LAST_SYNCED_AT,
+    DEFAULT_INVOICE_MCP_URL,
+)
+from ..services.invoice_sync_service import (
+    test_user_invoice_mcp,
+    sync_user_invoices_from_mcp,
+)
+from ..services.integrations.invoice_mcp_service import InvoiceMcpError
 from ..services.webhook_service import get_or_create_webhook_token
 from ..services.auth_service import get_current_user, is_strict_multi_user_auth_enabled
 from ..services.secret_crypto import (
@@ -234,6 +254,14 @@ def get_settings_status(
     auto_salary_income_val = get_setting(db, "AUTO_SALARY_INCOME_ENABLED", "false", user_id=uid).lower() in ("true", "1")
     bookkeeping_start_month_val = get_setting(db, "BOOKKEEPING_START_MONTH", "2026-11", user_id=uid)
 
+    inv_enabled = get_setting(db, SETTING_INVOICE_MCP_ENABLED, "false", user_id=uid).strip().lower() in ("true", "1")
+    inv_url = get_setting(db, SETTING_INVOICE_MCP_URL, DEFAULT_INVOICE_MCP_URL, user_id=uid).strip() or DEFAULT_INVOICE_MCP_URL
+    inv_token = get_setting(db, SETTING_INVOICE_MCP_TOKEN, "", user_id=uid).strip()
+    inv_cash_str = get_setting(db, SETTING_INVOICE_CASH_ACCOUNT_ID, "", user_id=uid).strip()
+    inv_cash_id = int(inv_cash_str) if inv_cash_str.isdigit() else None
+    inv_cash_acc = db.query(Account).filter(Account.id == inv_cash_id, Account.user_id == uid).first() if inv_cash_id else None
+    inv_last_synced = get_setting(db, SETTING_INVOICE_LAST_SYNCED_AT, "", user_id=uid).strip() or None
+
     webhook_tok = get_or_create_webhook_token(db, uid)
     webhook_path = f"/api/webhook/apple-pay?token={webhook_tok}"
 
@@ -271,7 +299,14 @@ def get_settings_status(
         google_redirect_uri=uri_val if uid == 1 else None,
         webhook_token=webhook_tok,
         webhook_url=webhook_path,
-        bookkeeping_start_month=bookkeeping_start_month_val
+        bookkeeping_start_month=bookkeeping_start_month_val,
+        invoice_mcp_enabled=inv_enabled,
+        has_invoice_mcp_token=bool(inv_token),
+        invoice_mcp_url=inv_url,
+        invoice_mcp_token=mask_secret_value(inv_token),
+        invoice_cash_account_id=inv_cash_acc.id if inv_cash_acc else inv_cash_id,
+        invoice_cash_account_name=inv_cash_acc.name if inv_cash_acc else None,
+        invoice_last_synced_at=inv_last_synced,
     )
 
 
@@ -342,6 +377,16 @@ def update_settings(
         save_setting(db, "AUTO_SALARY_INCOME_ENABLED", "true" if settings.auto_salary_income else "false", user_id=uid)
     if settings.bookkeeping_start_month is not None:
         save_setting(db, "BOOKKEEPING_START_MONTH", settings.bookkeeping_start_month.strip(), user_id=uid)
+    if settings.invoice_mcp_url is not None:
+        save_setting(db, SETTING_INVOICE_MCP_URL, settings.invoice_mcp_url.strip() or DEFAULT_INVOICE_MCP_URL, user_id=uid)
+    if _should_persist_secret_update(settings.invoice_mcp_token):
+        save_setting(db, SETTING_INVOICE_MCP_TOKEN, settings.invoice_mcp_token.strip(), user_id=uid)
+        if settings.invoice_mcp_enabled is None:
+            save_setting(db, SETTING_INVOICE_MCP_ENABLED, "true", user_id=uid)
+    if settings.invoice_mcp_enabled is not None:
+        save_setting(db, SETTING_INVOICE_MCP_ENABLED, "true" if settings.invoice_mcp_enabled else "false", user_id=uid)
+    if settings.invoice_cash_account_id is not None and settings.invoice_cash_account_id > 0:
+        save_setting(db, SETTING_INVOICE_CASH_ACCOUNT_ID, str(settings.invoice_cash_account_id), user_id=uid)
     if settings.default_debit_account_id is not None:
         db.query(Account).filter(Account.user_id == uid).update({Account.is_dbs_default_debit: False})
         db.query(Account).filter(
@@ -383,6 +428,48 @@ def test_imap_connection(
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("message", "IMAP 連線測試失敗"))
     return res
+
+
+@router.post("/api/settings/test-invoice-mcp", response_model=InvoiceMcpTestResponse)
+def test_invoice_mcp_connection(
+    req: InvoiceMcpTestRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """測試個人發票載具 MCP 連線與唯讀金鑰是否有效"""
+    tok = req.invoice_mcp_token if _should_persist_secret_update(req.invoice_mcp_token) else None
+    res = test_user_invoice_mcp(
+        db,
+        user_id=current_user.id,
+        mcp_url=req.invoice_mcp_url,
+        mcp_token=tok,
+    )
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("message", "發票載具 MCP 連線失敗"))
+    return InvoiceMcpTestResponse(**res)
+
+
+@router.post("/api/invoices/sync", response_model=InvoiceSyncResponse)
+def sync_carrier_invoices(
+    req: Optional[InvoiceSyncRequest] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """立即同步個人發票載具明細：比對去重刷卡推播、補齊商品明細與分類、補記現金漏記消費"""
+    sync_req = req or InvoiceSyncRequest()
+    try:
+        res = sync_user_invoices_from_mcp(
+            db,
+            user_id=current_user.id,
+            days=max(1, min(90, sync_req.days)),
+            period=sync_req.period,
+            ignore_enabled_flag=True,
+        )
+    except InvoiceMcpError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+    if res.get("status") == "skipped":
+        raise HTTPException(status_code=400, detail=res.get("message", "尚未設定發票載具 MCP 金鑰"))
+    return InvoiceSyncResponse(**res)
 
 
 @router.get("/api/settings/calculate-insurance")

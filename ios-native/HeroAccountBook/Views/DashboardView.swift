@@ -634,6 +634,16 @@ struct TransactionRowView: View {
                         .padding(.vertical, 2)
                         .background(Color.white.opacity(0.08))
                         .clipShape(Capsule())
+                    if let invNum = tx.invoice_number, !invNum.isEmpty {
+                        let itemCount = tx.parsedInvoiceItems.count
+                        Text(itemCount > 0 ? "載具 \(itemCount) 項" : "載具")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.green.opacity(0.18))
+                            .foregroundColor(.green)
+                            .clipShape(Capsule())
+                    }
                     if accountName != "日常支出總帳" {
                         Text(accountName)
                             .font(.caption2)

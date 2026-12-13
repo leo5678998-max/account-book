@@ -87,6 +87,8 @@ class TransactionCreate(BaseModel):
     is_reconciled: Optional[bool] = False
     installment_plan_id: Optional[int] = None
     installment_period: Optional[int] = None
+    invoice_number: Optional[str] = None
+    invoice_items_json: Optional[str] = None
 
 class TransactionUpdate(TransactionCreate):
     pass
@@ -110,6 +112,8 @@ class TransactionResponse(BaseModel):
     reconciled_at: Optional[datetime] = None
     installment_plan_id: Optional[int] = None
     installment_period: Optional[int] = None
+    invoice_number: Optional[str] = None
+    invoice_items_json: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -342,6 +346,10 @@ class SettingsUpdate(BaseModel):
     salary_pay_day: Optional[int] = None
     auto_salary_income: Optional[bool] = None
     bookkeeping_start_month: Optional[str] = None
+    invoice_mcp_enabled: Optional[bool] = None
+    invoice_mcp_url: Optional[str] = None
+    invoice_mcp_token: Optional[str] = None
+    invoice_cash_account_id: Optional[int] = None
 
 class SettingsStatus(BaseModel):
     is_google_connected: bool
@@ -378,6 +386,52 @@ class SettingsStatus(BaseModel):
     webhook_token: Optional[str] = ""
     webhook_url: Optional[str] = ""
     bookkeeping_start_month: Optional[str] = "2026-11"
+    invoice_mcp_enabled: bool = False
+    has_invoice_mcp_token: bool = False
+    invoice_mcp_url: str = "https://mdata-mcp.invos.com.tw/invoice/mcp"
+    invoice_mcp_token: Optional[str] = ""
+    invoice_cash_account_id: Optional[int] = None
+    invoice_cash_account_name: Optional[str] = None
+    invoice_last_synced_at: Optional[str] = None
+
+
+class InvoiceMcpTestRequest(BaseModel):
+    invoice_mcp_url: Optional[str] = None
+    invoice_mcp_token: Optional[str] = None
+
+
+class InvoiceMcpTestResponse(BaseModel):
+    success: bool
+    message: str
+    tools: List[str] = []
+    current_period: Optional[str] = None
+
+
+class InvoiceSyncRequest(BaseModel):
+    days: int = 30
+    period: Optional[str] = None
+
+
+class InvoiceSyncDetailItem(BaseModel):
+    invoice_number: str
+    date: str
+    merchant: str
+    amount: float
+    action: str  # "MERGED_ENRICHED", "CREATED_CASH_BACKFILL", "SKIPPED_DUPLICATE"
+    category: str
+    transaction_id: Optional[int] = None
+    account_name: Optional[str] = None
+    items_summary: Optional[str] = None
+
+
+class InvoiceSyncResponse(BaseModel):
+    status: str
+    message: str
+    fetched_count: int = 0
+    merged_count: int = 0
+    created_cash_count: int = 0
+    skipped_duplicate_count: int = 0
+    details: List[InvoiceSyncDetailItem] = []
 
 
 # ================= 股票持股相關 Schema =================
@@ -624,6 +678,10 @@ class OnboardingCompleteRequest(BaseModel):
     imap_server: Optional[str] = None
     id_card_password: Optional[str] = None
     dbs_pdf_password: Optional[str] = None
+    invoice_mcp_enabled: Optional[bool] = None
+    invoice_mcp_url: Optional[str] = None
+    invoice_mcp_token: Optional[str] = None
+    invoice_cash_account_id: Optional[int] = None
 
 
 class OnboardingStateResponse(BaseModel):
@@ -635,3 +693,7 @@ class OnboardingStateResponse(BaseModel):
     is_imap_configured: bool = False
     imap_email: Optional[str] = None
     has_pdf_password: bool = False
+    invoice_mcp_enabled: bool = False
+    has_invoice_mcp_token: bool = False
+    invoice_mcp_url: str = "https://mdata-mcp.invos.com.tw/invoice/mcp"
+    invoice_cash_account_id: Optional[int] = None

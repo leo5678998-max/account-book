@@ -1,0 +1,360 @@
+import json
+import os
+import sys
+import unittest
+from datetime import date, datetime, timedelta
+from unittest.mock import patch
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.core.database import Base, get_db
+from app.main import app
+from app.models import Account, SystemSetting, Transaction, User
+from app.services.accounting_service import get_setting, save_setting
+from app.services.auth_service import create_access_token
+from app.services.category_memory_service import learn_category_for_description
+from app.services.integrations.invoice_mcp_service import (
+    DEFAULT_INVOICE_MCP_URL,
+    extract_invoices_from_tool_result,
+    get_recent_roc_periods,
+    normalize_invoice_number,
+    parse_mcp_http_response,
+    parse_taiwan_invoice_datetime,
+    step_previous_roc_period,
+    to_roc_invoice_period,
+)
+from app.services.invoice_sync_service import (
+    classify_invoice_transaction,
+    score_invoice_tx_match,
+    sync_user_invoices_from_mcp,
+)
+from app.services.secret_crypto import SECRET_CIPHER_PREFIX
+
+
+class _FakeInvoiceMcpClient:
+    """測試替身 (Stub): 模擬發票存摺 Streamable HTTP MCP 伺服器回傳近期電子發票。"""
+
+    def __init__(self, invoices):
+        self._invoices = invoices
+
+    def fetch_recent_invoices(self, lookback_days=30, explicit_period=None, max_pages_per_period=10):
+        return list(self._invoices)
+
+
+class TestInvoiceMcpAndSyncService(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine(
+            "sqlite:///:memory:",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(bind=self.engine)
+        self.Session = sessionmaker(bind=self.engine)
+        self.db = self.Session()
+
+        self.user = User(id=1, username="invoice_tester", password_hash="hash")
+        self.db.add(self.user)
+
+        self.credit_acc = Account(
+            id=1,
+            user_id=1,
+            name="星展 eco 永續卡",
+            account_type="CREDIT",
+            balance=-1000.0,
+            is_dbs_default_debit=False,
+        )
+        self.cash_acc = Account(
+            id=2,
+            user_id=1,
+            name="現金錢包",
+            account_type="CASH",
+            balance=3000.0,
+            is_dbs_default_debit=False,
+        )
+        self.bank_acc = Account(
+            id=3,
+            user_id=1,
+            name="台新活儲",
+            account_type="SAVINGS",
+            balance=50000.0,
+            is_dbs_default_debit=True,
+        )
+        self.db.add_all([self.credit_acc, self.cash_acc, self.bank_acc])
+        self.db.commit()
+
+        def override_get_db():
+            db_session = self.Session()
+            try:
+                yield db_session
+            finally:
+                db_session.close()
+
+        app.dependency_overrides[get_db] = override_get_db
+        self.client = TestClient(app)
+        self.jwt_token = create_access_token(self.db, user_id=self.user.id, username=self.user.username)
+
+    def tearDown(self):
+        app.dependency_overrides.clear()
+        self.db.close()
+        Base.metadata.drop_all(bind=self.engine)
+
+    def test_pure_roc_periods_and_datetime_parsing(self):
+        self.assertEqual(to_roc_invoice_period(date(2026, 12, 13)), "11512")
+        self.assertEqual(to_roc_invoice_period(date(2026, 1, 5)), "11502")
+        self.assertEqual(step_previous_roc_period("11502"), "11412")
+        self.assertEqual(step_previous_roc_period("11512"), "11510")
+
+        periods = get_recent_roc_periods(date(2026, 1, 5), lookback_days=20)
+        self.assertIn("11502", periods)
+        self.assertIn("11412", periods)
+
+        self.assertEqual(normalize_invoice_number("ab-12345678"), "AB12345678")
+        dt_roc = parse_taiwan_invoice_datetime("115/12/13", "18:30:00")
+        self.assertEqual(dt_roc, datetime(2026, 12, 13, 18, 30, 0))
+
+    def test_parse_mcp_sse_and_extract_invoices(self):
+        sse_body = (
+            "event: message\n"
+            'data: {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":'
+            '"{\\"invoices\\":[{\\"inv_num\\":\\"AB-11223344\\",\\"inv_date\\":\\"2026-12-12 19:20:00\\",'
+            '\\"total_amount\\":498,\\"seller_name\\":\\"統一超商股份有限公司\\",'
+            '\\"details\\":[{\\"description\\":\\"舒潔衛生紙\\",\\"quantity\\":1,\\"amount\\":299},'
+            '{\\"description\\":\\"茶葉蛋\\",\\"quantity\\":2,\\"amount\\":20}]}]}"}]}}\n\n'
+        )
+        msgs = parse_mcp_http_response("text/event-stream", sse_body)
+        self.assertEqual(len(msgs), 1)
+        invoices, _, _ = extract_invoices_from_tool_result(msgs[0]["result"])
+        self.assertEqual(len(invoices), 1)
+        self.assertEqual(invoices[0]["invoice_number"], "AB11223344")
+        self.assertEqual(invoices[0]["amount"], 498.0)
+        self.assertEqual(len(invoices[0]["items"]), 2)
+
+    def test_item_weighted_classification_and_learned_memory(self):
+        # 在 7-11 買衛生紙+洗衣精 -> 品項加權應準確判為「日常採買」而非商家預設「飲食」
+        items = [
+            {"name": "舒潔三層衛生紙", "qty": 1, "amount": 299},
+            {"name": "一匙靈洗衣球", "qty": 1, "amount": 199},
+            {"name": "茶葉蛋", "qty": 1, "amount": 10},
+        ]
+        self.assertEqual(
+            classify_invoice_transaction("統一超商股份有限公司", items),
+            "日常採買",
+        )
+
+        # 若使用者曾手動將某商家記成自訂分類，應絕對尊重分類記憶
+        learned = {"momo購物網": "3C數碼"}
+        self.assertEqual(
+            classify_invoice_transaction("momo購物網", [{"name": "充電線", "qty": 1, "amount": 390}], learned),
+            "3C數碼",
+        )
+
+    def test_distinct_merchants_with_same_amount_do_not_false_merge(self):
+        now = datetime.now().replace(microsecond=0)
+        inv = {
+            "invoice_number": "CD99887766",
+            "date": now,
+            "amount": 100.0,
+            "merchant": "五十嵐飲料店",
+            "items": [{"name": "四季春", "qty": 2, "amount": 100}],
+        }
+        oil_tx = {
+            "id": 99,
+            "amount": 100.0,
+            "tx_type": "EXPENSE",
+            "date": now,
+            "description": "台灣中油加油站",
+            "invoice_number": None,
+            "account_type": "CREDIT",
+        }
+        self.assertIsNone(score_invoice_tx_match(inv, oil_tx))
+
+    def test_sync_merges_card_push_enriches_items_and_backfills_cash_idempotently(self):
+        now = datetime.now().replace(microsecond=0)
+        # 1. 模擬剛剛經由 Apple Pay 推播建立的一筆刷卡交易（無商店與品項細節，分類暫為其他，時間以 UTC 寫入）
+        push_tx_utc = now - timedelta(hours=8, minutes=1)
+        push_tx = Transaction(
+            user_id=1,
+            account_id=self.credit_acc.id,
+            amount=498.0,
+            tx_type="EXPENSE",
+            category="其他",
+            description="Apple Pay 快速交易",
+            date=push_tx_utc,
+            affects_balance=True,
+        )
+        # 2. 模擬一筆 LINE Pay 星巴克英文推播（僅寫了 "STARBUCKS"、分類誤落入其他或飲食）
+        sbux_tx = Transaction(
+            user_id=1,
+            account_id=self.credit_acc.id,
+            amount=165.0,
+            tx_type="EXPENSE",
+            category="飲食",
+            description="STARBUCKS",
+            date=now - timedelta(hours=3),
+            affects_balance=True,
+        )
+        self.db.add_all([push_tx, sbux_tx])
+        self.db.commit()
+
+        save_setting(self.db, "INVOICE_MCP_ENABLED", "true", user_id=1)
+        save_setting(self.db, "INVOICE_MCP_TOKEN", "inv_test_secret_token", user_id=1)
+        save_setting(self.db, "INVOICE_CASH_ACCOUNT_ID", str(self.cash_acc.id), user_id=1)
+        self.db.commit()
+
+        fake_invoices = [
+            {
+                "invoice_number": "AA12345678",
+                "date": now,
+                "amount": 498.0,
+                "merchant": "統一超商",
+                "carrier_type": "信用卡載具",
+                "items": [
+                    {"name": "舒潔衛生紙", "qty": 1, "amount": 299.0},
+                    {"name": "洗衣球", "qty": 1, "amount": 199.0},
+                ],
+            },
+            {
+                "invoice_number": "BB23456789",
+                "date": now - timedelta(hours=3),
+                "amount": 165.0,
+                "merchant": "悠旅生活事業股份有限公司",
+                "carrier_type": "手機條碼",
+                "items": [{"name": "特大杯那堤", "qty": 1, "amount": 165.0}],
+            },
+            {
+                "invoice_number": "CC34567890",
+                "date": now - timedelta(hours=1),
+                "amount": 95.0,
+                "merchant": "八方雲集",
+                "carrier_type": "手機條碼",
+                "items": [{"name": "招牌鍋貼", "qty": 10, "amount": 65.0}, {"name": "酸辣湯", "qty": 1, "amount": 30.0}],
+            },
+        ]
+
+        res = sync_user_invoices_from_mcp(
+            self.db,
+            user_id=1,
+            days=30,
+            client=_FakeInvoiceMcpClient(fake_invoices),
+        )
+        self.assertEqual(res["status"], "success")
+        self.assertEqual(res["merged_count"], 2)
+        self.assertEqual(res["created_cash_count"], 1)
+        self.assertEqual(res["skipped_duplicate_count"], 0)
+
+        # 驗證信用卡餘額未被重複扣除（仍為 -1000），現金錢包正確扣除了 95 元漏記消費（3000 -> 2905）
+        self.db.refresh(self.credit_acc)
+        self.db.refresh(self.cash_acc)
+        self.assertEqual(self.credit_acc.balance, -1000.0)
+        self.assertEqual(self.cash_acc.balance, 2905.0)
+
+        # 驗證刷卡推播已補齊商品明細、發票號碼與精準分類（7-11買日用品 -> 日常採買）
+        self.db.refresh(push_tx)
+        self.assertEqual(push_tx.invoice_number, "AA12345678")
+        self.assertIn("舒潔衛生紙", push_tx.description)
+        self.assertEqual(push_tx.category, "日常採買")
+        self.assertIsNotNone(push_tx.invoice_items_json)
+
+        self.db.refresh(sbux_tx)
+        self.assertEqual(sbux_tx.invoice_number, "BB23456789")
+        self.assertIn("特大杯那堤", sbux_tx.description)
+
+        # 驗證現金補記交易存在
+        cash_tx = self.db.query(Transaction).filter(Transaction.invoice_number == "CC34567890").first()
+        self.assertIsNotNone(cash_tx)
+        self.assertEqual(cash_tx.account_id, self.cash_acc.id)
+        self.assertIn("[載具補記]", cash_tx.description)
+        self.assertIn("招牌鍋貼", cash_tx.description)
+
+        # 再同步一次同一批發票應 100% 冪等略過，不重複扣款
+        res2 = sync_user_invoices_from_mcp(
+            self.db,
+            user_id=1,
+            days=30,
+            client=_FakeInvoiceMcpClient(fake_invoices),
+        )
+        self.assertEqual(res2["merged_count"], 0)
+        self.assertEqual(res2["created_cash_count"], 0)
+        self.assertEqual(res2["skipped_duplicate_count"], 3)
+        self.db.refresh(self.cash_acc)
+        self.assertEqual(self.cash_acc.balance, 2905.0)
+
+    def test_onboarding_settings_and_endpoints_encrypt_token_and_sync(self):
+        headers = {"Authorization": f"Bearer {self.jwt_token}"}
+
+        # 1. Onboarding 完成時同時儲存個人發票 MCP 設定
+        ob_resp = self.client.post(
+            "/api/onboarding/complete",
+            json={
+                "app_mode": "FULL_ASSET",
+                "invoice_mcp_enabled": True,
+                "invoice_mcp_url": DEFAULT_INVOICE_MCP_URL,
+                "invoice_mcp_token": "inv_onboarding_key_9988",
+                "invoice_cash_account_id": self.cash_acc.id,
+            },
+            headers=headers,
+        )
+        self.assertEqual(ob_resp.status_code, 200)
+        ob_data = ob_resp.json()
+        self.assertTrue(ob_data["invoice_mcp_enabled"])
+        self.assertTrue(ob_data["has_invoice_mcp_token"])
+        self.assertEqual(ob_data["invoice_cash_account_id"], self.cash_acc.id)
+
+        # 確認資料庫中金鑰為加密儲存，不以明文留存
+        raw_row = self.db.query(SystemSetting).filter(SystemSetting.key == "u1:INVOICE_MCP_TOKEN").first()
+        self.assertIsNotNone(raw_row)
+        self.assertTrue(raw_row.value.startswith(SECRET_CIPHER_PREFIX))
+        self.assertEqual(get_setting(self.db, "INVOICE_MCP_TOKEN", "", user_id=1), "inv_onboarding_key_9988")
+
+        # 2. Settings GET 僅回傳遮罩金鑰，POST 若誤傳遮罩占位符不覆蓋既有金鑰
+        st_resp = self.client.get("/api/settings", headers=headers)
+        self.assertEqual(st_resp.status_code, 200)
+        st_data = st_resp.json()
+        self.assertTrue(st_data["has_invoice_mcp_token"])
+        self.assertIn("****", st_data["invoice_mcp_token"])
+
+        self.client.post(
+            "/api/settings",
+            json={"invoice_mcp_token": st_data["invoice_mcp_token"]},
+            headers=headers,
+        )
+        self.assertEqual(get_setting(self.db, "INVOICE_MCP_TOKEN", "", user_id=1), "inv_onboarding_key_9988")
+
+        # 3. 測試 /api/settings/test-invoice-mcp 與 /api/invoices/sync
+        with patch("app.services.invoice_sync_service.InvoiceMcpClient") as mock_cls:
+            inst = mock_cls.return_value
+            inst.test_connection.return_value = {
+                "success": True,
+                "message": "連線成功！已偵測 2 個發票工具（當期：11512）",
+                "tools": ["get_current_invoice_period", "list_invoices"],
+                "current_period": "11512",
+            }
+            test_resp = self.client.post("/api/settings/test-invoice-mcp", json={}, headers=headers)
+            self.assertEqual(test_resp.status_code, 200)
+            self.assertTrue(test_resp.json()["success"])
+            self.assertEqual(test_resp.json()["current_period"], "11512")
+
+            inst.fetch_recent_invoices.return_value = [
+                {
+                    "invoice_number": "DD55667788",
+                    "date": datetime.now(),
+                    "amount": 60.0,
+                    "merchant": "迷客夏",
+                    "carrier_type": "手機條碼",
+                    "items": [{"name": "大正紅茶拿鐵", "qty": 1, "amount": 60.0}],
+                }
+            ]
+            sync_resp = self.client.post("/api/invoices/sync", json={"days": 30}, headers=headers)
+            self.assertEqual(sync_resp.status_code, 200)
+            sync_json = sync_resp.json()
+            self.assertEqual(sync_json["created_cash_count"], 1)
+            self.assertEqual(sync_json["details"][0]["category"], "飲食")
+
+
+if __name__ == "__main__":
+    unittest.main()

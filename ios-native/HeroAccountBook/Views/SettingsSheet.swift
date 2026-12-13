@@ -24,6 +24,12 @@ struct SettingsSheet: View {
     @State private var monthlySalaryInput = ""
     @State private var autoDebitBills = false
     @State private var autoSalaryIncome = false
+    @State private var invoiceMcpEnabled = false
+    @State private var invoiceMcpUrlInput = "https://mdata-mcp.invos.com.tw/invoice/mcp"
+    @State private var invoiceMcpTokenInput = ""
+    @State private var invoiceCashAccountId = 0
+    @State private var isTestingInvoiceMcp = false
+    @State private var invoiceMcpTestFeedback: String?
     @State private var isSavingSettings = false
     @State private var showPaymentMethodsSheet = false
     @State private var showOnboardingWizard = false
@@ -306,6 +312,81 @@ struct SettingsSheet: View {
                     Text("系統採 BYOK 模式：您的 Gemini API Key、Gmail 16 碼應用程式密碼與帳單解密密碼均以獨立帳戶隔離並加密儲存於雲端，絕不與他人共用。")
                 }
 
+                Section {
+                    Toggle("啟用發票載具 MCP 自動同步", isOn: $invoiceMcpEnabled)
+
+                    TextField("MCP 伺服器網址", text: $invoiceMcpUrlInput)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("個人發票載具唯讀金鑰")
+                                .font(.caption.weight(.semibold))
+                            Spacer()
+                            if store.settingsStatus.has_invoice_mcp_token {
+                                Text("🔒 已加密 (\(store.settingsStatus.invoice_mcp_token ?? "****"))")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundColor(.green)
+                            }
+                        }
+                        SecureField("輸入 inv_ 開頭載具金鑰（留空維持不變）", text: $invoiceMcpTokenInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+
+                    if !store.accounts.isEmpty {
+                        Picker("現金／漏記補記帳戶", selection: $invoiceCashAccountId) {
+                            ForEach(store.accounts) { acc in
+                                Text(acc.name).tag(acc.id)
+                            }
+                        }
+                    }
+
+                    if let lastSynced = store.settingsStatus.invoice_last_synced_at, !lastSynced.isEmpty {
+                        HStack {
+                            Text("上次載具同步時間")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Text(lastSynced)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    HStack {
+                        Button(isTestingInvoiceMcp ? "測試中..." : "測試載具 MCP 連線") {
+                            testInvoiceMcpNow()
+                        }
+                        .disabled(isTestingInvoiceMcp)
+
+                        Spacer()
+
+                        Button(store.isSyncingInvoices ? "同步比對中..." : "立即同步發票明細") {
+                            Task {
+                                if !invoiceMcpTokenInput.trimmingCharacters(in: .whitespaces).isEmpty {
+                                    await saveCloudSettingsAsync()
+                                }
+                                _ = await store.syncInvoicesFromMcp(days: 30)
+                            }
+                        }
+                        .fontWeight(.bold)
+                        .disabled(store.isSyncingInvoices || (!store.settingsStatus.has_invoice_mcp_token && invoiceMcpTokenInput.trimmingCharacters(in: .whitespaces).isEmpty))
+                    }
+
+                    if let feedback = invoiceMcpTestFeedback {
+                        Text(feedback)
+                            .font(.caption)
+                            .foregroundColor(store.palette.secondaryAccent)
+                    }
+                } header: {
+                    Text("個人發票載具 MCP (發票存摺)")
+                } footer: {
+                    Text("串接發票存摺 MCP（Streamable HTTP）後，會自動：\n1. 與刷卡／Apple Pay 推播自動比對去重，不重複扣款\n2. 補齊原本推播看不到的購買商品明細與分類\n3. 將未刷卡推播的現金／悠遊卡載具消費自動補記至指定帳戶（更改設定後請記得點擊上方「儲存雲端排程與金鑰設定」）")
+                }
+
                 Section("版本資訊") {
                     HStack {
                         Text(store.palette.settingsVersionLabel)
@@ -328,6 +409,12 @@ struct SettingsSheet: View {
                 monthlySalaryInput = String(format: "%.0f", store.settingsStatus.monthly_salary)
                 autoDebitBills = store.settingsStatus.auto_debit_bills
                 autoSalaryIncome = store.settingsStatus.auto_salary_income
+                invoiceMcpEnabled = store.settingsStatus.invoice_mcp_enabled
+                if let url = store.settingsStatus.invoice_mcp_url, !url.trimmingCharacters(in: .whitespaces).isEmpty {
+                    invoiceMcpUrlInput = url
+                }
+                let fallbackCashId = store.accounts.first(where: { $0.typeEnum == .cash || $0.name.contains("現金") || $0.name.contains("錢包") })?.id ?? (store.accounts.first?.id ?? 0)
+                invoiceCashAccountId = store.settingsStatus.invoice_cash_account_id ?? fallbackCashId
             }
             .sheet(isPresented: $showPaymentMethodsSheet) {
                 PaymentMethodsManageSheet()
@@ -381,7 +468,36 @@ struct SettingsSheet: View {
         }
     }
 
+    private func testInvoiceMcpNow() {
+        isTestingInvoiceMcp = true
+        invoiceMcpTestFeedback = nil
+        let urlTrimmed = invoiceMcpUrlInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tokTrimmed = invoiceMcpTokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            do {
+                let res: InvoiceMcpTestResponse = try await APIClient.shared.requestWithBody(
+                    "/api/settings/test-invoice-mcp",
+                    method: "POST",
+                    body: InvoiceMcpTestRequest(
+                        invoice_mcp_url: urlTrimmed.isEmpty ? nil : urlTrimmed,
+                        invoice_mcp_token: tokTrimmed.isEmpty ? nil : tokTrimmed
+                    )
+                )
+                invoiceMcpTestFeedback = res.message
+            } catch {
+                invoiceMcpTestFeedback = "連線失敗：\(error.localizedDescription)"
+            }
+            isTestingInvoiceMcp = false
+        }
+    }
+
     private func saveCloudSettings() {
+        Task {
+            await saveCloudSettingsAsync()
+        }
+    }
+
+    private func saveCloudSettingsAsync() async {
         isSavingSettings = true
         var req = SettingsUpdateRequest()
         if !googleClientIdInput.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -410,17 +526,31 @@ struct SettingsSheet: View {
         }
         req.auto_debit_bills = autoDebitBills
         req.auto_salary_income = autoSalaryIncome
-
-        Task {
-            let ok = await store.updateSettings(req)
-            if ok {
-                geminiKeyInput = ""
-                imapPasswordInput = ""
-                idCardPasswordInput = ""
-                dbsPdfPasswordInput = ""
-                googleClientSecretInput = ""
-            }
-            isSavingSettings = false
+        let mcpUrlTrimmed = invoiceMcpUrlInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !mcpUrlTrimmed.isEmpty {
+            req.invoice_mcp_url = mcpUrlTrimmed
         }
+        let mcpTokTrimmed = invoiceMcpTokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !mcpTokTrimmed.isEmpty {
+            req.invoice_mcp_token = mcpTokTrimmed
+        }
+        req.invoice_mcp_enabled = invoiceMcpEnabled || !mcpTokTrimmed.isEmpty
+        if invoiceCashAccountId > 0 {
+            req.invoice_cash_account_id = invoiceCashAccountId
+        }
+
+        let ok = await store.updateSettings(req)
+        if ok {
+            geminiKeyInput = ""
+            imapPasswordInput = ""
+            idCardPasswordInput = ""
+            dbsPdfPasswordInput = ""
+            googleClientSecretInput = ""
+            invoiceMcpTokenInput = ""
+            if req.invoice_mcp_enabled == true {
+                invoiceMcpEnabled = true
+            }
+        }
+        isSavingSettings = false
     }
 }

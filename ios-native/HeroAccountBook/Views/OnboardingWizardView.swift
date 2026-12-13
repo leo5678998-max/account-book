@@ -33,6 +33,15 @@ struct OnboardingWizardView: View {
     @State private var imapTestFeedback: String?
     @State private var imapTestSuccess: Bool = false
 
+    // Step 5 (4): Personal E-Invoice Carrier MCP (e.g. 發票存摺 MCP)
+    @State private var invoiceMcpEnabled: Bool = false
+    @State private var invoiceMcpUrlInput: String = "https://mdata-mcp.invos.com.tw/invoice/mcp"
+    @State private var invoiceMcpTokenInput: String = ""
+    @State private var invoiceCashAccountId: Int = 0
+    @State private var isTestingInvoiceMcp: Bool = false
+    @State private var invoiceMcpTestFeedback: String?
+    @State private var invoiceMcpTestSuccess: Bool = false
+
     @State private var isCompleting: Bool = false
 
     private var totalDisplaySteps: Int {
@@ -129,7 +138,7 @@ struct OnboardingWizardView: View {
         case 2: return "帳戶存款與月薪"
         case 3: return "固定開銷與股票資產"
         case 4: return "支付方式扣款設定"
-        default: return "AI 金鑰與帳單密碼設定"
+        default: return "AI、帳單與發票載具設定"
         }
     }
 
@@ -658,6 +667,83 @@ struct OnboardingWizardView: View {
             .padding(14)
             .background(store.palette.cardBackground)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+            // 4. Personal E-Invoice Carrier MCP
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("4. 個人發票載具 MCP（選填）", systemImage: "barcode.viewfinder")
+                        .font(.subheadline.weight(.bold))
+                    Spacer()
+                    statusChip(
+                        configured: store.settingsStatus.has_invoice_mcp_token,
+                        configuredText: "已連結載具",
+                        pendingText: "自動化加值"
+                    )
+                }
+                Text("支援台灣「發票存摺 MCP」等載具服務：自動補齊刷卡推播看不到的購買商品明細與精準分類、補記現金／悠遊卡漏記支出，並與刷卡推播自動比對去重。")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+
+                Toggle("啟用每日自動同步載具發票", isOn: $invoiceMcpEnabled)
+                    .font(.subheadline.weight(.medium))
+
+                TextField("發票載具 MCP URL", text: $invoiceMcpUrlInput)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.caption)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+
+                SecureField(
+                    store.settingsStatus.has_invoice_mcp_token ? "雲端已存有載具金鑰（留空維持不變）" : "貼上發票存摺 inv_ 開頭之唯讀金鑰",
+                    text: $invoiceMcpTokenInput
+                )
+                .textFieldStyle(.roundedBorder)
+                .font(.subheadline)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+
+                if !store.accounts.isEmpty {
+                    HStack {
+                        Text("現金／漏記補記帳戶")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Picker("現金補記帳戶", selection: $invoiceCashAccountId) {
+                            ForEach(store.accounts) { acc in
+                                Text(acc.name).tag(acc.id)
+                            }
+                        }
+                        .labelsHidden()
+                    }
+                }
+
+                HStack {
+                    Button {
+                        testInvoiceMcpConnectionNow()
+                    } label: {
+                        Label(isTestingInvoiceMcp ? "測試中..." : "測試載具 MCP 連線", systemImage: "checkmark.shield.fill")
+                            .font(.caption.weight(.bold))
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isTestingInvoiceMcp || (invoiceMcpTokenInput.trimmingCharacters(in: .whitespaces).isEmpty && !store.settingsStatus.has_invoice_mcp_token))
+
+                    Spacer()
+
+                    Text("發票存摺 › 隱私與通知 › 我的金鑰")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+
+                if let msg = invoiceMcpTestFeedback {
+                    Text(msg)
+                        .font(.caption2.weight(.medium))
+                        .foregroundColor(invoiceMcpTestSuccess ? store.palette.secondaryAccent : .orange)
+                }
+            }
+            .padding(14)
+            .background(store.palette.cardBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 
@@ -745,6 +831,11 @@ struct OnboardingWizardView: View {
 
         let fallbackId = store.accounts.first?.id ?? 1
         let cashId = store.accounts.first(where: { $0.typeEnum == .cash || $0.name.contains("現金") || $0.name.contains("錢包") })?.id ?? fallbackId
+        invoiceMcpEnabled = store.settingsStatus.invoice_mcp_enabled
+        if let savedUrl = store.settingsStatus.invoice_mcp_url, !savedUrl.trimmingCharacters(in: .whitespaces).isEmpty {
+            invoiceMcpUrlInput = savedUrl
+        }
+        invoiceCashAccountId = store.settingsStatus.invoice_cash_account_id ?? cashId
 
         if store.paymentMethods.isEmpty {
             draftPaymentMethods = [
@@ -784,6 +875,28 @@ struct OnboardingWizardView: View {
         }
     }
 
+    private func testInvoiceMcpConnectionNow() {
+        isTestingInvoiceMcp = true
+        invoiceMcpTestFeedback = nil
+        let url = nonEmptyOrNil(invoiceMcpUrlInput)
+        let tok = nonEmptyOrNil(invoiceMcpTokenInput)
+        Task {
+            do {
+                let res: InvoiceMcpTestResponse = try await APIClient.shared.requestWithBody(
+                    "/api/settings/test-invoice-mcp",
+                    method: "POST",
+                    body: InvoiceMcpTestRequest(invoice_mcp_url: url, invoice_mcp_token: tok)
+                )
+                invoiceMcpTestSuccess = res.success
+                invoiceMcpTestFeedback = res.message
+            } catch {
+                invoiceMcpTestSuccess = false
+                invoiceMcpTestFeedback = error.localizedDescription
+            }
+            isTestingInvoiceMcp = false
+        }
+    }
+
     private func nonEmptyOrNil(_ s: String) -> String? {
         let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
@@ -803,7 +916,11 @@ struct OnboardingWizardView: View {
             imap_email: nonEmptyOrNil(imapEmailInput),
             imap_app_password: nonEmptyOrNil(imapAppPasswordInput),
             id_card_password: nonEmptyOrNil(idCardPasswordInput),
-            dbs_pdf_password: nonEmptyOrNil(dbsPdfPasswordInput)
+            dbs_pdf_password: nonEmptyOrNil(dbsPdfPasswordInput),
+            invoice_mcp_enabled: invoiceMcpEnabled || nonEmptyOrNil(invoiceMcpTokenInput) != nil,
+            invoice_mcp_url: nonEmptyOrNil(invoiceMcpUrlInput),
+            invoice_mcp_token: nonEmptyOrNil(invoiceMcpTokenInput),
+            invoice_cash_account_id: invoiceCashAccountId > 0 ? invoiceCashAccountId : nil
         )
         Task {
             let ok = await store.completeOnboarding(req)

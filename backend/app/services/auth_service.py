@@ -279,6 +279,11 @@ def _run_sqlite_schema_migrations(engine) -> None:
                         conn.execute(text("ALTER TABLE transactions ADD COLUMN original_amount FLOAT NULL"))
                     if "exchange_rate" not in col_names:
                         conn.execute(text("ALTER TABLE transactions ADD COLUMN exchange_rate FLOAT DEFAULT 1.0"))
+                    if "invoice_number" not in col_names:
+                        conn.execute(text("ALTER TABLE transactions ADD COLUMN invoice_number VARCHAR(32) NULL"))
+                    if "invoice_items_json" not in col_names:
+                        conn.execute(text("ALTER TABLE transactions ADD COLUMN invoice_items_json TEXT NULL"))
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_transactions_invoice_number ON transactions (invoice_number)"))
 
                 if table == "bills":
                     if "credit_account_id" not in col_names:

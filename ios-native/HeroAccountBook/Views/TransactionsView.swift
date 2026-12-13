@@ -213,6 +213,20 @@ struct TransactionsView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 12) {
+                        if (store.isExpenseOnlyMode || subTab == .ledger) && store.settingsStatus.has_invoice_mcp_token {
+                            Button {
+                                Task { _ = await store.syncInvoicesFromMcp(days: 30) }
+                            } label: {
+                                if store.isSyncingInvoices {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                } else {
+                                    Image(systemName: "barcode.viewfinder")
+                                }
+                            }
+                            .disabled(store.isSyncingInvoices)
+                            .accessibilityLabel("同步發票載具明細")
+                        }
                         if !store.isExpenseOnlyMode && subTab == .recurring {
                             Button {
                                 showAddRecurringSheet = true

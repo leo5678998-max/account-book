@@ -16,6 +16,7 @@ from .accounting_service import (
     get_default_debit_account,
     execute_auto_salary_credits,
 )
+from .secret_crypto import is_masked_or_encrypted_placeholder
 
 # ==============================================================================
 # 領域常數定義 (Domain Constants) - 消除魔法字串
@@ -33,6 +34,12 @@ SETTING_IMAP_APP_PASSWORD = "IMAP_APP_PASSWORD"
 SETTING_IMAP_SERVER = "IMAP_SERVER"
 SETTING_ID_CARD_PASSWORD = "ID_CARD_PASSWORD"
 SETTING_DBS_PDF_PASSWORD = "DBS_PDF_PASSWORD"
+SETTING_INVOICE_MCP_ENABLED = "INVOICE_MCP_ENABLED"
+SETTING_INVOICE_MCP_URL = "INVOICE_MCP_URL"
+SETTING_INVOICE_MCP_TOKEN = "INVOICE_MCP_TOKEN"
+SETTING_INVOICE_CASH_ACCOUNT_ID = "INVOICE_CASH_ACCOUNT_ID"
+SETTING_INVOICE_LAST_SYNCED_AT = "INVOICE_LAST_SYNCED_AT"
+DEFAULT_INVOICE_MCP_URL = "https://mdata-mcp.invos.com.tw/invoice/mcp"
 DEFAULT_IMAP_SERVER = "imap.gmail.com"
 
 APP_MODE_EXPENSE_ONLY = "EXPENSE_ONLY"
@@ -375,6 +382,11 @@ def get_onboarding_state(db: Session, user_id: int) -> OnboardingStateResponse:
     imap_pwd_val = get_setting(db, SETTING_IMAP_APP_PASSWORD, "", user_id=user_id).strip()
     id_pwd_val = get_setting(db, SETTING_ID_CARD_PASSWORD, "", user_id=user_id).strip()
     dbs_pwd_val = get_setting(db, SETTING_DBS_PDF_PASSWORD, "", user_id=user_id).strip()
+    inv_enabled = get_setting(db, SETTING_INVOICE_MCP_ENABLED, "false", user_id=user_id).strip().lower() in TRUTHY_STRINGS
+    inv_url = get_setting(db, SETTING_INVOICE_MCP_URL, DEFAULT_INVOICE_MCP_URL, user_id=user_id).strip() or DEFAULT_INVOICE_MCP_URL
+    inv_token = get_setting(db, SETTING_INVOICE_MCP_TOKEN, "", user_id=user_id).strip()
+    inv_cash_str = get_setting(db, SETTING_INVOICE_CASH_ACCOUNT_ID, "", user_id=user_id).strip()
+    inv_cash_id = int(inv_cash_str) if inv_cash_str.isdigit() else None
 
     return OnboardingStateResponse(
         onboarding_completed=is_completed,
@@ -385,6 +397,10 @@ def get_onboarding_state(db: Session, user_id: int) -> OnboardingStateResponse:
         is_imap_configured=bool(imap_email_val and imap_pwd_val),
         imap_email=imap_email_val or None,
         has_pdf_password=bool(id_pwd_val or dbs_pwd_val),
+        invoice_mcp_enabled=inv_enabled,
+        has_invoice_mcp_token=bool(inv_token),
+        invoice_mcp_url=inv_url,
+        invoice_cash_account_id=inv_cash_id,
     )
 
 
@@ -446,6 +462,23 @@ def complete_onboarding_setup(
         save_setting(db, SETTING_ID_CARD_PASSWORD, req.id_card_password.strip(), user_id=user_id)
     if req.dbs_pdf_password is not None and req.dbs_pdf_password.strip():
         save_setting(db, SETTING_DBS_PDF_PASSWORD, req.dbs_pdf_password.strip(), user_id=user_id)
+    if req.invoice_mcp_url is not None and req.invoice_mcp_url.strip():
+        save_setting(db, SETTING_INVOICE_MCP_URL, req.invoice_mcp_url.strip(), user_id=user_id)
+    if req.invoice_mcp_token is not None:
+        cleaned_inv_tok = req.invoice_mcp_token.strip()
+        if cleaned_inv_tok and not is_masked_or_encrypted_placeholder(cleaned_inv_tok):
+            save_setting(db, SETTING_INVOICE_MCP_TOKEN, cleaned_inv_tok, user_id=user_id)
+            if req.invoice_mcp_enabled is None:
+                save_setting(db, SETTING_INVOICE_MCP_ENABLED, "true", user_id=user_id)
+    if req.invoice_mcp_enabled is not None:
+        save_setting(
+            db,
+            SETTING_INVOICE_MCP_ENABLED,
+            "true" if req.invoice_mcp_enabled else "false",
+            user_id=user_id,
+        )
+    if req.invoice_cash_account_id is not None and req.invoice_cash_account_id > 0:
+        save_setting(db, SETTING_INVOICE_CASH_ACCOUNT_ID, str(req.invoice_cash_account_id), user_id=user_id)
 
     if req.payment_methods is not None:
         user_accounts = db.query(Account).filter(Account.user_id == user_id).all()

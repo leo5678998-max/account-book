@@ -89,6 +89,13 @@ struct AccountUpdateRequest: Codable {
 
 // MARK: - Transaction Models
 
+struct InvoiceLineItem: Codable, Identifiable, Equatable {
+    var id: String { "\(name)-\(qty ?? 1)-\(amount ?? 0)" }
+    let name: String
+    let qty: Double?
+    let amount: Double?
+}
+
 struct Transaction: Codable, Identifiable, Equatable {
     let id: Int
     var amount: Double
@@ -114,6 +121,8 @@ struct Transaction: Codable, Identifiable, Equatable {
     var is_reconciled: Bool?
     var installment_plan_id: Int?
     var installment_period: Int?
+    var invoice_number: String?
+    var invoice_items_json: String?
 
     private var cachedParsedDate: Date
     private var cachedDayKey: String
@@ -124,6 +133,7 @@ struct Transaction: Codable, Identifiable, Equatable {
         case account_id, target_account_id, category, description, date
         case bill_id, related_transaction_id, affects_balance, is_reconciled
         case installment_plan_id, installment_period
+        case invoice_number, invoice_items_json
     }
 
     init(
@@ -143,7 +153,9 @@ struct Transaction: Codable, Identifiable, Equatable {
         affects_balance: Bool? = true,
         is_reconciled: Bool? = false,
         installment_plan_id: Int? = nil,
-        installment_period: Int? = nil
+        installment_period: Int? = nil,
+        invoice_number: String? = nil,
+        invoice_items_json: String? = nil
     ) {
         self.id = id
         self.amount = amount
@@ -162,6 +174,8 @@ struct Transaction: Codable, Identifiable, Equatable {
         self.is_reconciled = is_reconciled
         self.installment_plan_id = installment_plan_id
         self.installment_period = installment_period
+        self.invoice_number = invoice_number
+        self.invoice_items_json = invoice_items_json
         let computed = Self.computeDateCache(from: date)
         self.cachedParsedDate = computed.parsed
         self.cachedDayKey = computed.dayKey
@@ -187,10 +201,22 @@ struct Transaction: Codable, Identifiable, Equatable {
         is_reconciled = try c.decodeIfPresent(Bool.self, forKey: .is_reconciled)
         installment_plan_id = try c.decodeIfPresent(Int.self, forKey: .installment_plan_id)
         installment_period = try c.decodeIfPresent(Int.self, forKey: .installment_period)
+        invoice_number = try c.decodeIfPresent(String.self, forKey: .invoice_number)
+        invoice_items_json = try c.decodeIfPresent(String.self, forKey: .invoice_items_json)
         let computed = Self.computeDateCache(from: date)
         cachedParsedDate = computed.parsed
         cachedDayKey = computed.dayKey
         cachedDisplayDateTime = computed.displayDateTime
+    }
+
+    var parsedInvoiceItems: [InvoiceLineItem] {
+        guard let raw = invoice_items_json,
+              !raw.isEmpty,
+              let data = raw.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([InvoiceLineItem].self, from: data) else {
+            return []
+        }
+        return decoded
     }
 
     private static func computeDateCache(from rawDate: String) -> (parsed: Date, dayKey: String, displayDateTime: String) {
@@ -458,6 +484,10 @@ struct OnboardingCompleteRequest: Codable {
     let imap_app_password: String?
     let id_card_password: String?
     let dbs_pdf_password: String?
+    let invoice_mcp_enabled: Bool?
+    let invoice_mcp_url: String?
+    let invoice_mcp_token: String?
+    let invoice_cash_account_id: Int?
 }
 
 struct OnboardingStateResponse: Codable, Equatable {
@@ -469,6 +499,50 @@ struct OnboardingStateResponse: Codable, Equatable {
     let is_imap_configured: Bool?
     let imap_email: String?
     let has_pdf_password: Bool?
+    let invoice_mcp_enabled: Bool?
+    let has_invoice_mcp_token: Bool?
+    let invoice_mcp_url: String?
+    let invoice_cash_account_id: Int?
+}
+
+struct InvoiceMcpTestRequest: Codable {
+    let invoice_mcp_url: String?
+    let invoice_mcp_token: String?
+}
+
+struct InvoiceMcpTestResponse: Codable {
+    let success: Bool
+    let message: String
+    let tools: [String]?
+    let current_period: String?
+}
+
+struct InvoiceSyncRequest: Codable {
+    var days: Int = 30
+    var period: String? = nil
+}
+
+struct InvoiceSyncDetailItem: Codable, Identifiable {
+    var id: String { invoice_number }
+    let invoice_number: String
+    let date: String
+    let merchant: String
+    let amount: Double
+    let action: String
+    let category: String
+    let transaction_id: Int?
+    let account_name: String?
+    let items_summary: String?
+}
+
+struct InvoiceSyncResponse: Codable {
+    let status: String
+    let message: String
+    let fetched_count: Int
+    let merged_count: Int
+    let created_cash_count: Int
+    let skipped_duplicate_count: Int
+    let details: [InvoiceSyncDetailItem]
 }
 
 struct ImapTestRequest: Codable {

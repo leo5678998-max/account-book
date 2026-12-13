@@ -189,6 +189,44 @@ struct TransactionFormSheet: View {
                     }
                     DatePicker("交易時間", selection: $txDate, displayedComponents: [.date, .hourAndMinute])
                 }
+
+                if let tx = editingTransaction,
+                   (tx.invoice_number != nil || !tx.parsedInvoiceItems.isEmpty) {
+                    let invItems = tx.parsedInvoiceItems
+                    Section {
+                        if let invNum = tx.invoice_number, !invNum.isEmpty {
+                            HStack {
+                                Label("發票號碼", systemImage: "barcode.viewfinder")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(.green)
+                                Spacer()
+                                Text(invNum)
+                                    .font(.caption.monospaced().weight(.bold))
+                            }
+                        }
+                        ForEach(invItems) { item in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.name)
+                                        .font(.subheadline)
+                                    if let q = item.qty, q != 1 {
+                                        Text("數量：\(String(format: "%g", q))")
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                if let amt = item.amount, amt > 0 {
+                                    Text(Formatters.twd(amt))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("雲端發票載具品項明細")
+                    }
+                }
             }
             .dismissKeyboardOnTapOutside()
             .navigationTitle(editingTransaction == nil ? "新增記帳" : "修改記帳")

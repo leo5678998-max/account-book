@@ -31,6 +31,7 @@ from .integrations.dbs_parser import normalize_date
 from .integrations.ai_parser import parse_document_with_gemini
 from .stock_service import refresh_all_stock_prices
 from .recurring_service import execute_auto_recurring_debits
+from .invoice_sync_service import sync_user_invoices_from_mcp
 
 scheduler = BackgroundScheduler()
 
@@ -274,6 +275,12 @@ def run_daily_routine_for_db(db: Session) -> None:
         except Exception as err:
             db.rollback()
             print(f"[Scheduler] 使用者 (ID={u.id}) 同步帳單失敗，已隔離略過: {err}")
+
+        try:
+            sync_user_invoices_from_mcp(db, user_id=u.id, days=14)
+        except Exception as err:
+            db.rollback()
+            print(f"[Scheduler] 使用者 (ID={u.id}) 同步發票載具失敗，已隔離略過: {err}")
 
         try:
             is_enabled = get_setting(db, "AUTO_DEBIT_BILLS", "false", user_id=u.id).lower() in ("true", "1")

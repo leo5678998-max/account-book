@@ -266,6 +266,13 @@ struct SettingsStatus: Codable, Equatable {
     var webhook_token: String?
     var webhook_url: String?
     var bookkeeping_start_month: String?
+    var invoice_mcp_enabled: Bool = false
+    var has_invoice_mcp_token: Bool = false
+    var invoice_mcp_url: String? = "https://mdata-mcp.invos.com.tw/invoice/mcp"
+    var invoice_mcp_token: String?
+    var invoice_cash_account_id: Int?
+    var invoice_cash_account_name: String?
+    var invoice_last_synced_at: String?
 }
 
 struct SettingsUpdateRequest: Codable {
@@ -283,4 +290,8 @@ struct SettingsUpdateRequest: Codable {
     var salary_pay_day: Int?
     var salary_account_id: Int?
     var default_debit_account_id: Int?
+    var invoice_mcp_enabled: Bool?
+    var invoice_mcp_url: String?
+    var invoice_mcp_token: String?
+    var invoice_cash_account_id: Int?
 }
