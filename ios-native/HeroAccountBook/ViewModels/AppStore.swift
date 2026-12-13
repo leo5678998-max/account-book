@@ -262,12 +262,16 @@ final class AppStore: ObservableObject {
 
     // MARK: - Full Cloud Sync
 
+    private func fetchOptional<T: Decodable>(_ path: String) async -> T? {
+        try? await APIClient.shared.request(path)
+    }
+
     func refreshAll(silent: Bool = false) async {
         guard !isSyncing else { return }
         isSyncing = true
         defer { isSyncing = false }
 
-        if let cfg: AuthConfigResponse = try? await APIClient.shared.request("/api/auth/config") {
+        if let cfg: AuthConfigResponse = await fetchOptional("/api/auth/config") {
             self.authConfig = cfg
         }
 
@@ -296,29 +300,28 @@ final class AppStore: ObservableObject {
             self.requiresAuthentication = false
             self.lastSyncedText = "雲端已同步 \(Formatters.displayDateTime(Formatters.toAPIDateTime(Date())))"
 
-            // Optional secondary endpoints (non-blocking if individual module empty)
-            if let me: UserProfile = try? await APIClient.shared.request("/api/auth/me") {
-                self.currentUser = me
-            }
-            if let catRes: CategoriesResponse = try? await APIClient.shared.request("/api/categories"), !catRes.categories.isEmpty {
-                self.categories = catRes.categories
-            }
-            if let rulesRes: CategoryRulesResponse = try? await APIClient.shared.request("/api/transactions/category-rules") {
-                self.categoryRules = rulesRes.rules
-            }
-            if let stocks: StockPortfolioSummary = try? await APIClient.shared.request("/api/stocks") {
-                self.stockPortfolio = stocks
-            }
-            if let plans: [InstallmentPlan] = try? await APIClient.shared.request("/api/installments") {
-                self.installments = plans
-            }
-            if let trends: MonthlyTrendsResponse = try? await APIClient.shared.request("/api/analytics/monthly-trends?months=6") {
-                self.monthlyTrends = trends
-            }
-            if let st: SettingsStatus = try? await APIClient.shared.request("/api/settings") {
-                self.settingsStatus = st
-            }
-            if let ob: OnboardingStateResponse = try? await APIClient.shared.request("/api/onboarding/state") {
+            // Concurrent secondary endpoints so refresh completes in 1 RTT instead of 8 sequential waits
+            async let meTask: UserProfile? = fetchOptional("/api/auth/me")
+            async let catTask: CategoriesResponse? = fetchOptional("/api/categories")
+            async let rulesTask: CategoryRulesResponse? = fetchOptional("/api/transactions/category-rules")
+            async let stocksTask: StockPortfolioSummary? = fetchOptional("/api/stocks")
+            async let plansTask: [InstallmentPlan]? = fetchOptional("/api/installments")
+            async let trendsTask: MonthlyTrendsResponse? = fetchOptional("/api/analytics/monthly-trends?months=6")
+            async let stTask: SettingsStatus? = fetchOptional("/api/settings")
+            async let obTask: OnboardingStateResponse? = fetchOptional("/api/onboarding/state")
+
+            let (me, catRes, rulesRes, stocks, plans, trends, st, ob) = await (
+                meTask, catTask, rulesTask, stocksTask, plansTask, trendsTask, stTask, obTask
+            )
+
+            if let me { self.currentUser = me }
+            if let catRes, !catRes.categories.isEmpty { self.categories = catRes.categories }
+            if let rulesRes { self.categoryRules = rulesRes.rules }
+            if let stocks { self.stockPortfolio = stocks }
+            if let plans { self.installments = plans }
+            if let trends { self.monthlyTrends = trends }
+            if let st { self.settingsStatus = st }
+            if let ob {
                 if let parsedMode = AppConstants.AppUsageMode(rawValue: ob.app_mode) {
                     self.appMode = parsedMode
                 }
@@ -328,10 +331,8 @@ final class AppStore: ObservableObject {
                     self.shouldPresentOnboarding = true
                 }
                 // 若後端剛自動建立了預設總帳帳戶，同步重新載入帳戶清單
-                if self.accounts.isEmpty {
-                    if let updatedAccounts: [Account] = try? await APIClient.shared.request("/api/accounts") {
-                        self.accounts = updatedAccounts
-                    }
+                if self.accounts.isEmpty, let updatedAccounts: [Account] = await fetchOptional("/api/accounts") {
+                    self.accounts = updatedAccounts
                 }
             }
 
@@ -490,20 +491,80 @@ final class AppStore: ObservableObject {
         }
     }
 
-    // MARK: - Transactions CRUD (Offline-Capable)
+    // MARK: - Transactions CRUD (Fast Local Optimistic + Background Sync)
+
+    private func applyLocalTransactionImpact(_ tx: Transaction, reverse: Bool) {
+        guard tx.affects_balance ?? true else { return }
+        let sign: Double = reverse ? -1.0 : 1.0
+        let delta: Double
+        switch tx.typeEnum {
+        case .expense, .transfer:
+            delta = -tx.amount * sign
+        case .income, .refund:
+            delta = abs(tx.amount) * sign
+        }
+
+        if let idx = accounts.firstIndex(where: { $0.id == tx.account_id }) {
+            accounts[idx].balance += delta
+        }
+        if tx.typeEnum == .transfer, let targetId = tx.target_account_id,
+           let targetIdx = accounts.firstIndex(where: { $0.id == targetId }) {
+            accounts[targetIdx].balance -= delta
+        }
+    }
+
+    private func syncLedgerAfterMutation(refreshRules: Bool) async {
+        async let accTask: [Account]? = fetchOptional("/api/accounts")
+        async let txTask: [Transaction]? = fetchOptional("/api/transactions")
+        async let trendsTask: MonthlyTrendsResponse? = fetchOptional("/api/analytics/monthly-trends?months=6")
+        async let rulesTask: CategoryRulesResponse? = refreshRules ? fetchOptional("/api/transactions/category-rules") : nil
+
+        let (fetchedAccounts, fetchedTransactions, fetchedTrends, fetchedRules) = await (
+            accTask, txTask, trendsTask, rulesTask
+        )
+
+        if let fetchedAccounts { self.accounts = fetchedAccounts }
+        if let fetchedTransactions {
+            self.transactions = fetchedTransactions.sorted { $0.parsedDate > $1.parsedDate }
+        }
+        if let fetchedTrends { self.monthlyTrends = fetchedTrends }
+        if let fetchedRules { self.categoryRules = fetchedRules.rules }
+        self.lastSyncedText = "雲端已同步 \(Formatters.displayDateTime(Formatters.toAPIDateTime(Date())))"
+        persistCache()
+    }
 
     func saveTransaction(_ req: TransactionCreateRequest, editingId: Int? = nil) async -> Bool {
         do {
             if let txId = editingId, txId > 0 {
-                let _: Transaction = try await APIClient.shared.requestWithBody("/api/transactions/\(txId)", method: "PUT", body: req)
+                let previousTx = transactions.first(where: { $0.id == txId })
+                let savedTx: Transaction = try await APIClient.shared.requestWithBody("/api/transactions/\(txId)", method: "PUT", body: req)
+                if let previousTx {
+                    applyLocalTransactionImpact(previousTx, reverse: true)
+                }
+                applyLocalTransactionImpact(savedTx, reverse: false)
+                if let idx = transactions.firstIndex(where: { $0.id == txId }) {
+                    transactions[idx] = savedTx
+                } else {
+                    transactions.insert(savedTx, at: 0)
+                }
+                transactions.sort { $0.parsedDate > $1.parsedDate }
                 recordLocalCategoryRule(description: req.description, category: req.category, txType: req.tx_type)
-                await refreshAll(silent: true)
+                persistCache()
                 showBanner("交易明細已更新")
+                Task { [weak self] in
+                    await self?.syncLedgerAfterMutation(refreshRules: true)
+                }
                 return true
             } else {
-                let _: Transaction = try await APIClient.shared.requestWithBody("/api/transactions", method: "POST", body: req)
-                await refreshAll(silent: true)
-                showBanner("記帳成功！\(Formatters.twd(req.amount))")
+                let savedTx: Transaction = try await APIClient.shared.requestWithBody("/api/transactions", method: "POST", body: req)
+                applyLocalTransactionImpact(savedTx, reverse: false)
+                transactions.insert(savedTx, at: 0)
+                transactions.sort { $0.parsedDate > $1.parsedDate }
+                persistCache()
+                showBanner("記帳成功！\(Formatters.twd(savedTx.amount))")
+                Task { [weak self] in
+                    await self?.syncLedgerAfterMutation(refreshRules: false)
+                }
                 return true
             }
         } catch {
@@ -554,9 +615,13 @@ final class AppStore: ObservableObject {
         }
         do {
             let _: GenericActionResponse = try await APIClient.shared.request("/api/transactions/\(tx.id)", method: "DELETE")
+            applyLocalTransactionImpact(tx, reverse: true)
             transactions.removeAll { $0.id == tx.id }
-            await refreshAll(silent: true)
+            persistCache()
             showBanner("交易已刪除並還原帳戶餘額")
+            Task { [weak self] in
+                await self?.syncLedgerAfterMutation(refreshRules: false)
+            }
         } catch {
             showBanner("刪除失敗：\(error.localizedDescription)", isError: true)
         }
