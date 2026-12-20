@@ -90,9 +90,10 @@ struct RootView: View {
                     .tag(MainTab.trends)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-                .animation(.easeInOut(duration: 0.22), value: selectedTab)
                 .onChange(of: selectedTab) { _ in
-                    UIApplication.hideKeyboard()
+                    DispatchQueue.main.async {
+                        UIApplication.hideKeyboard()
+                    }
                 }
 
                 customBottomTabBar
@@ -202,8 +203,10 @@ struct RootView: View {
         let isSelected = selectedTab == tab
         return Button {
             UIApplication.hideKeyboard()
-            withAnimation(.easeInOut(duration: 0.22)) {
-                selectedTab = tab
+            DispatchQueue.main.async {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    selectedTab = tab
+                }
             }
         } label: {
             VStack(spacing: 3) {

@@ -23,6 +23,7 @@ struct TrendsAndAdvisorView: View {
     @State private var questionInput: String = ""
     @State private var isAskingAdvisor = false
     @State private var expandedMonths: Set<String> = []
+    @FocusState private var isAdvisorInputFocused: Bool
 
     private var quickQuestions: [(label: String, prompt: String)] {
         [
@@ -55,6 +56,15 @@ struct TrendsAndAdvisorView: View {
                 } else {
                     advisorChatContent
                 }
+            }
+            .onChange(of: mode) { _ in
+                isAdvisorInputFocused = false
+                DispatchQueue.main.async {
+                    UIApplication.hideKeyboard()
+                }
+            }
+            .onDisappear {
+                isAdvisorInputFocused = false
             }
             .background(store.palette.backgroundPrimary.ignoresSafeArea())
             .navigationTitle(mode == .charts ? "財務趨勢分析" : store.palette.advisorTabTitle)
@@ -540,9 +550,13 @@ struct TrendsAndAdvisorView: View {
                 }
 
                 let canSend = !isAskingAdvisor && !questionInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                HStack(alignment: .bottom, spacing: 8) {
-                    TextField("問理財、預算或消費診斷...", text: $questionInput, axis: .vertical)
-                        .lineLimit(1...4)
+                HStack(alignment: .center, spacing: 8) {
+                    TextField("問理財、預算或消費診斷...", text: $questionInput)
+                        .focused($isAdvisorInputFocused)
+                        .submitLabel(.send)
+                        .onSubmit {
+                            sendQuestion(questionInput)
+                        }
                         .font(.subheadline)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
@@ -556,6 +570,7 @@ struct TrendsAndAdvisorView: View {
                         )
 
                     Button {
+                        isAdvisorInputFocused = false
                         UIApplication.hideKeyboard()
                         sendQuestion(questionInput)
                     } label: {

@@ -45,7 +45,9 @@ private struct KeyboardTapOutsideBridge: UIViewRepresentable {
         }
 
         @objc private func handleTap() {
-            UIApplication.hideKeyboard()
+            DispatchQueue.main.async {
+                UIApplication.hideKeyboard()
+            }
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -81,6 +83,7 @@ private struct KeyboardTapOutsideBridge: UIViewRepresentable {
         view.isUserInteractionEnabled = false
         let coordinator = context.coordinator
         view.onWindowChange = { window in
+            guard let window else { return }
             coordinator.attach(to: window)
         }
         return view
