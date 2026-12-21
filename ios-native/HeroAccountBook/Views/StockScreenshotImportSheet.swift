@@ -24,38 +24,7 @@ struct StockScreenshotImportSheet: View {
                 VStack(spacing: 16) {
                     headerBanner
 
-                    VStack(spacing: 12) {
-                        Text("選擇券商未實現損益截圖（支援台股/美股 App 截圖）")
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-
-                        HStack(spacing: 12) {
-                            PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                                Label("從相簿選截圖", systemImage: "photo.on.rectangle.angled")
-                                    .font(.subheadline.weight(.bold))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 12)
-                                    .background(store.palette.accentGradient)
-                                    .foregroundColor(.white)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            }
-
-                            Button {
-                                showFileImporter = true
-                            } label: {
-                                Label("選取圖片檔", systemImage: "folder.fill")
-                                    .font(.subheadline.weight(.bold))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 12)
-                                    .background(Color.purple)
-                                    .foregroundColor(.white)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            }
-                        }
-                    }
-                    .padding(16)
-                    .background(store.palette.cardBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    uploadPickerSection
 
                     if isParsing {
                         VStack(spacing: 12) {
@@ -130,6 +99,41 @@ struct StockScreenshotImportSheet: View {
                 }
             }
         }
+    }
+
+    private var uploadPickerSection: some View {
+        VStack(spacing: 12) {
+            Text("選擇券商未實現損益截圖（支援台股/美股 App 截圖）")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+
+            HStack(spacing: 12) {
+                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                    Label("從相簿選截圖", systemImage: "photo.on.rectangle.angled")
+                        .font(.subheadline.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(store.palette.accent)
+                        .foregroundColor(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
+                Button {
+                    showFileImporter = true
+                } label: {
+                    Label("選取圖片檔", systemImage: "folder.fill")
+                        .font(.subheadline.weight(.bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Color.purple)
+                        .foregroundColor(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+        }
+        .padding(16)
+        .background(store.palette.cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private var headerBanner: some View {
@@ -212,7 +216,7 @@ struct StockScreenshotImportSheet: View {
                         .padding(.vertical, 14)
                 }
             }
-            .background(store.palette.accentGradient)
+            .background(store.palette.accent)
             .foregroundColor(.white)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .disabled(isApplying || parsedItems.isEmpty)
