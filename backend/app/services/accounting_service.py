@@ -5,6 +5,7 @@ from typing import Optional
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from ..core.time_utils import taipei_now, to_taipei_naive
 from ..models import Account, Transaction, Bill, SystemSetting, User
 from ..schemas import TransactionCreate, TransactionUpdate, SalaryApplyRequest
 from .secret_crypto import (
@@ -225,7 +226,9 @@ def record_transaction(db: Session, tx_in: TransactionCreate, user_id: int = 1) 
         )
 
     if not tx_data.get("date"):
-        tx_data["date"] = datetime.utcnow()
+        tx_data["date"] = taipei_now()
+    elif isinstance(tx_data["date"], datetime):
+        tx_data["date"] = to_taipei_naive(tx_data["date"])
 
     tx = Transaction(**tx_data, user_id=user_id)
     db.add(tx)
@@ -367,7 +370,7 @@ def execute_bill_payment(
 
     acc = _get_account_or_404(db, debit_id, uid, detail="扣款帳戶不存在")
 
-    now = datetime.now() if is_auto else datetime.utcnow()
+    now = taipei_now()
     mode_label = "自動扣款" if is_auto else "手動扣款"
 
     acc.balance -= bill.total_amount
@@ -406,7 +409,7 @@ def apply_salary_income(db: Session, req: SalaryApplyRequest, user_id: int = 1) 
             acc.balance += req.salary_amount
             tx = Transaction(
                 user_id=user_id,
-                date=datetime.utcnow(),
+                date=taipei_now(),
                 amount=req.salary_amount,
                 tx_type=TX_TYPE_INCOME,
                 account_id=acc.id,

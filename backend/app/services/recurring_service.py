@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Optional
 from sqlalchemy.orm import Session
 
+from ..core.time_utils import taipei_now
 from ..models import RecurringExpense, Account, Transaction
 from ..schemas import RecurringExpenseResponse, RecurringExpenseSummary
 
@@ -9,7 +10,7 @@ from ..schemas import RecurringExpenseResponse, RecurringExpenseSummary
 def build_recurring_response(item: RecurringExpense, current_month_int: Optional[int] = None) -> RecurringExpenseResponse:
     """計算單筆固定開銷之月平攤金額與本月是否到期"""
     if current_month_int is None:
-        current_month_int = datetime.utcnow().month
+        current_month_int = taipei_now().month
 
     freq = item.frequency or "MONTHLY"
     if freq == "YEARLY":
@@ -34,8 +35,8 @@ def build_recurring_response(item: RecurringExpense, current_month_int: Optional
         monthly_amortized_amount=amortized,
         is_due_this_month=is_due_this_month,
         last_charged_month=item.last_charged_month,
-        created_at=item.created_at or datetime.utcnow(),
-        updated_at=item.updated_at or item.created_at or datetime.utcnow()
+        created_at=item.created_at or taipei_now(),
+        updated_at=item.updated_at or item.created_at or taipei_now()
     )
 
 
@@ -44,7 +45,7 @@ def execute_auto_recurring_debits(db: Session, user_id: Optional[int] = None) ->
     自動檢查並執行所有已到扣款日且開啟 auto_debit 的固定開銷扣款
     回傳已成功執行的扣款筆數
     """
-    now = datetime.now()
+    now = taipei_now()
     current_month_str = now.strftime("%Y-%m")
     current_month_int = now.month
     today_day = now.day
@@ -100,7 +101,7 @@ def get_recurring_summary(db: Session, user_id: int = 1) -> RecurringExpenseSumm
         RecurringExpense.due_day.asc().nullslast(),
         RecurringExpense.id.asc()
     ).all()
-    current_month_int = datetime.utcnow().month
+    current_month_int = taipei_now().month
 
     total_monthly_amortized = 0.0
     total_yearly_amount = 0.0

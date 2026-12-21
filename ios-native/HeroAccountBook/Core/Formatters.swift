@@ -89,6 +89,7 @@ enum Formatters {
     private static let displayDateTimeFormatter: DateFormatter = {
         let df = DateFormatter()
         df.locale = Locale(identifier: "zh_TW")
+        df.timeZone = TimeZone(identifier: "Asia/Taipei") ?? .current
         df.dateFormat = "MM/dd HH:mm"
         return df
     }()
@@ -96,6 +97,7 @@ enum Formatters {
     private static let displayDateOnlyFormatter: DateFormatter = {
         let df = DateFormatter()
         df.locale = Locale(identifier: "zh_TW")
+        df.timeZone = TimeZone(identifier: "Asia/Taipei") ?? .current
         df.dateFormat = "yyyy/MM/dd"
         return df
     }()
@@ -111,6 +113,7 @@ enum Formatters {
     private static let apiDateOnlyFormatter: DateFormatter = {
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = TimeZone(identifier: "Asia/Taipei") ?? .current
         df.dateFormat = "yyyy-MM-dd"
         return df
     }()
@@ -118,6 +121,7 @@ enum Formatters {
     private static let yearMonthFormatter: DateFormatter = {
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = TimeZone(identifier: "Asia/Taipei") ?? .current
         df.dateFormat = "yyyy-MM"
         return df
     }()

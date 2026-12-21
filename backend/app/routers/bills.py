@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
 from sqlalchemy.orm import Session
 
 from ..core.database import get_db
+from ..core.time_utils import taipei_now
 from ..models import User, Bill, Account, Transaction
 from ..schemas import (
     BillCreate,
@@ -408,9 +409,9 @@ def batch_save_documents(
                 try:
                     parsed_date = datetime.strptime(item.date[:10], "%Y-%m-%d")
                 except Exception:
-                    parsed_date = datetime.utcnow()
+                    parsed_date = taipei_now()
             else:
-                parsed_date = datetime.utcnow()
+                parsed_date = taipei_now()
 
             if doc_type == "CREDIT_CARD_BILL":
                 due_d = parsed_date.date()

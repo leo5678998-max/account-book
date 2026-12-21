@@ -7,6 +7,7 @@ from typing import Optional, Any, Tuple, List
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from ..core.time_utils import taipei_now, to_taipei_naive
 from ..models import User, Account, Transaction, SystemSetting
 from ..schemas import TransactionCreate
 from .accounting_service import (
@@ -192,16 +193,30 @@ def auto_categorize_merchant(merchant: Optional[str]) -> str:
 
 def parse_webhook_datetime(date_raw: Any) -> datetime:
     """
-    純邏輯：解析交易時間字串，支援 ISO 格式或常見日期格式；若無提供或解析失敗則回退至目前 UTC 時間。
+    純邏輯：解析交易時間字串並統一正規化為台灣時間 (Asia/Taipei, UTC+8) naive datetime。
+    - 帶時區字串（如 ...Z 或 +00:00 / +08:00）：精準換算為台灣時間
+    - 無時區字串（如 iOS 捷徑本地時間）：視為台灣時間原樣保留
+    - 未提供或解析失敗：回傳目前台灣時間 taipei_now()
     """
     if not date_raw:
-        return datetime.utcnow()
+        return taipei_now()
 
     if isinstance(date_raw, datetime):
-        return date_raw
+        return to_taipei_naive(date_raw)
 
     date_str = str(date_raw).strip()
-    # 嘗試常見時間格式
+    if not date_str:
+        return taipei_now()
+
+    # 若明確帶有時區資訊 (Z 或 ±HH:MM)，優先依標準 ISO 時區換算成台灣時間
+    if date_str.endswith("Z") or re.search(r"[+-]\d{2}:\d{2}$", date_str):
+        try:
+            iso_candidate = f"{date_str[:-1]}+00:00" if date_str.endswith("Z") else date_str
+            parsed_aware = datetime.fromisoformat(iso_candidate)
+            return to_taipei_naive(parsed_aware)
+        except ValueError:
+            pass
+
     formats = [
         "%Y-%m-%dT%H:%M:%S",
         "%Y-%m-%dT%H:%M:%S.%f",
@@ -210,7 +225,6 @@ def parse_webhook_datetime(date_raw: Any) -> datetime:
         "%Y-%m-%d",
         "%Y/%m/%d",
     ]
-    # 處理尾端 Z 或時區如 +08:00
     cleaned = re.sub(r"[+-]\d{2}:\d{2}$", "", date_str).rstrip("Z")
 
     for fmt in formats:
@@ -219,8 +233,7 @@ def parse_webhook_datetime(date_raw: Any) -> datetime:
         except ValueError:
             continue
 
-    # 回退目前時間
-    return datetime.utcnow()
+    return taipei_now()
 
 
 def parse_notification_text(text: str, app: Optional[str] = None, title: Optional[str] = None) -> dict:

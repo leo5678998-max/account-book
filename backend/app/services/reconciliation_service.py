@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_
 
+from ..core.time_utils import taipei_now
 from ..models import Bill, Transaction, Account
 from ..schemas import (
     ReconciliationOverview,
@@ -515,7 +516,7 @@ def get_bill_reconciliation_overview(
 
         tx_items.append(ReconciliationItem(
             id=tx.id,
-            date=tx.date or datetime.utcnow(),
+            date=tx.date or taipei_now(),
             amount=amt,
             tx_type=tx.tx_type,
             category=tx.category or "其他",
@@ -584,7 +585,7 @@ def batch_update_reconciliation_checks(
         Transaction.user_id == user_id
     ).all()
 
-    now = datetime.utcnow()
+    now = taipei_now()
     for tx in txs:
         tx.is_reconciled = is_reconciled
         if is_reconciled:
@@ -626,7 +627,7 @@ def quick_add_reconciliation_transaction(
     if not acc:
         raise HTTPException(status_code=404, detail="帳戶不存在")
 
-    now = req.date or (datetime.combine(bill.statement_date, datetime.min.time()) if bill.statement_date else datetime.utcnow())
+    now = req.date or (datetime.combine(bill.statement_date, datetime.min.time()) if bill.statement_date else taipei_now())
     tx_amt = abs(float(req.amount))
     tx_type = req.tx_type.upper() if req.tx_type else TX_TYPE_EXPENSE
     affects_bal = getattr(req, "affects_balance", True)
@@ -649,7 +650,7 @@ def quick_add_reconciliation_transaction(
         bill_id=bill.id,
         affects_balance=affects_bal,
         is_reconciled=True,
-        reconciled_at=datetime.utcnow()
+        reconciled_at=taipei_now()
     )
     db.add(new_tx)
     db.commit()
@@ -687,7 +688,7 @@ def execute_bill_reconciliation_settlement(
     if not debit_acc:
         raise HTTPException(status_code=404, detail="扣款帳戶不存在")
 
-    now = datetime.utcnow()
+    now = taipei_now()
 
     # 1. 標記勾選明細為已核對
     if reconciled_transaction_ids:
@@ -780,7 +781,7 @@ def verify_bill_without_payment(
     if not bill:
         raise HTTPException(status_code=404, detail="找不到指定帳單")
 
-    now = datetime.utcnow()
+    now = taipei_now()
     checked_count = 0
 
     if reconciled_transaction_ids:

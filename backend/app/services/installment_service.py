@@ -5,6 +5,7 @@ from typing import Optional, List, Dict, Any, Tuple
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from ..core.time_utils import taipei_now
 from ..models import InstallmentPlan, Transaction, Account
 from ..schemas import (
     InstallmentPlanCreate,
@@ -391,7 +392,7 @@ def charge_installment_period(
         if acc:
             acc.balance -= total_due
 
-    now_time = datetime.utcnow().time()
+    now_time = taipei_now().time()
     charge_dt = datetime.combine(p_date, now_time)
 
     tx = Transaction(
@@ -457,7 +458,7 @@ def settle_installment_in_full(
         if acc:
             acc.balance -= remaining_balance
 
-    now = datetime.utcnow()
+    now = taipei_now()
     tx = Transaction(
         user_id=user_id,
         date=now,

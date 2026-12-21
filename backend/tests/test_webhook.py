@@ -643,6 +643,30 @@ class TestWebhookServiceAndEndpoints(unittest.TestCase):
         tx2 = self.db.query(Transaction).filter(Transaction.id == data2["transaction_id"]).first()
         self.assertEqual(tx2.tx_type, "INCOME")
 
+    def test_taipei_timezone_normalization_and_webhook_datetime(self):
+        """驗證 Webhook 與預設交易時間統一換算為台灣時間 (UTC+8)，Z 時區不得被直接剝除而少 8 小時"""
+        from datetime import timedelta, timezone
+        from app.core.time_utils import taipei_now, to_taipei_naive
+
+        # 1. UTC ISO 字串 ('Z') 應換算為 +8 小時後的台灣時間
+        dt_utc = parse_webhook_datetime("2026-12-21T17:14:56Z")
+        self.assertEqual(dt_utc, datetime(2026, 12, 22, 1, 14, 56))
+
+        # 2. +08:00 字串應維持台灣時間不重複加減
+        dt_tw = parse_webhook_datetime("2026-12-22T01:14:56+08:00")
+        self.assertEqual(dt_tw, datetime(2026, 12, 22, 1, 14, 56))
+
+        # 3. 無時區字串視為台灣本地時間
+        dt_naive = parse_webhook_datetime("2026-12-22 01:14:56")
+        self.assertEqual(dt_naive, datetime(2026, 12, 22, 1, 14, 56))
+
+        # 4. 未傳入日期時，應回傳台灣時間（與 UTC 相比約 +8 小時）
+        now_tw = parse_webhook_datetime(None)
+        expected_tw = datetime.now(timezone(timedelta(hours=8))).replace(tzinfo=None)
+        self.assertLess(abs((now_tw - expected_tw).total_seconds()), 5)
+        self.assertLess(abs((taipei_now() - expected_tw).total_seconds()), 5)
+        self.assertEqual(to_taipei_naive(datetime(2026, 12, 21, 17, 0, 0, tzinfo=timezone.utc)), datetime(2026, 12, 22, 1, 0, 0))
+
 
 if __name__ == "__main__":
     unittest.main()

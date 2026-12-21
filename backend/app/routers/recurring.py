@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from ..core.database import get_db
+from ..core.time_utils import taipei_now
 from ..models import User, RecurringExpense
 from ..schemas import (
     RecurringExpenseCreate,
@@ -91,7 +92,7 @@ def update_recurring_expense(
     if req.notes is not None:
         item.notes = req.notes
 
-    item.updated_at = datetime.utcnow()
+    item.updated_at = taipei_now()
     db.commit()
     db.refresh(item)
     return build_recurring_response(item)
@@ -129,7 +130,7 @@ def charge_recurring_expense(
     if not item:
         raise HTTPException(status_code=404, detail="找不到此固定花費項目")
 
-    current_month_str = datetime.utcnow().strftime("%Y-%m")
+    current_month_str = taipei_now().strftime("%Y-%m")
     charge_single_recurring(db, item, current_month_str, user_id=current_user.id)
     db.commit()
     return {"status": "success", "message": f"已完成【{item.name}】扣款記帳 NT$ {item.amount:,.0f}"}
@@ -141,7 +142,7 @@ def charge_all_recurring_expenses(
     db: Session = Depends(get_db)
 ):
     """一鍵扣款本月到期且尚未扣款的所有啟用中固定花費 (月繳 + 本月到期的年繳)"""
-    now = datetime.utcnow()
+    now = taipei_now()
     current_month_int = now.month
     current_month_str = now.strftime("%Y-%m")
 
