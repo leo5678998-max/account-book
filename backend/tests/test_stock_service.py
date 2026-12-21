@@ -13,8 +13,12 @@ from app.services.stock_service import (
     build_holding_response,
     _to_valid_positive_float,
     fetch_single_quote,
+    normalize_parsed_stock_holdings,
+    match_parsed_holdings_to_existing,
+    apply_stock_screenshot_updates,
 )
-from app.models import StockHolding
+from app.models import StockHolding, User
+from app.schemas import StockScreenshotApplyItem
 
 
 class TestStockService(unittest.TestCase):
@@ -197,6 +201,167 @@ class TestStockService(unittest.TestCase):
             self.assertEqual(summary2.total_unrealized_pnl_twd, 25000.0)
         finally:
             clear_stock_caches()
+            db.close()
+            Base.metadata.drop_all(bind=engine)
+
+    def test_normalize_parsed_stock_holdings(self):
+        raw_items = [
+            # 有總成本無均價、無代號但有中文名
+            {"symbol": "", "name": "台積電", "shares": 1000, "cost_price": 0, "total_cost": 950000, "current_price": 1020},
+            # 美股小寫且未帶幣別
+            {"symbol": "nvda", "name": "NVIDIA", "shares": 10, "cost_price": 120.5, "current_price": 140.0},
+            # 無效股數應被過濾
+            {"symbol": "0050", "name": "元大台灣50", "shares": 0, "cost_price": 180},
+        ]
+        normalized = normalize_parsed_stock_holdings(raw_items)
+        self.assertEqual(len(normalized), 2)
+        self.assertEqual(normalized[0]["symbol"], "2330.TW")
+        self.assertEqual(normalized[0]["cost_price"], 950.0)
+        self.assertEqual(normalized[0]["currency"], "TWD")
+        self.assertEqual(normalized[1]["symbol"], "NVDA")
+        self.assertEqual(normalized[1]["currency"], "USD")
+
+    def test_match_parsed_holdings_to_existing(self):
+        existing = [
+            StockHolding(id=10, user_id=1, symbol="2330.TW", name="台積電", shares=1000, cost_price=900, current_price=1000, currency="TWD"),
+            StockHolding(id=11, user_id=1, symbol="AAPL", name="Apple", shares=5, cost_price=180, current_price=210, currency="USD"),
+        ]
+        parsed = [
+            # 跨交易所後綴 (.TWO vs .TW) 仍應比對成功
+            {"symbol": "2330.TWO", "name": "台積電", "shares": 2000, "cost_price": 930, "current_price": 1050, "currency": "TWD"},
+            {"symbol": "0050.TW", "name": "元大台灣50", "shares": 500, "cost_price": 185, "current_price": 190, "currency": "TWD"},
+        ]
+        matched = match_parsed_holdings_to_existing(parsed, existing)
+        self.assertEqual(len(matched), 2)
+        self.assertEqual(matched[0].action_hint, "UPDATE")
+        self.assertEqual(matched[0].matched_stock_id, 10)
+        self.assertEqual(matched[0].symbol, "2330.TW")
+        self.assertEqual(matched[0].existing_shares, 1000)
+        self.assertEqual(matched[1].action_hint, "CREATE")
+        self.assertIsNone(matched[1].matched_stock_id)
+
+    def test_apply_stock_screenshot_updates_upsert_and_replace(self):
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from app.core.database import Base
+
+        engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+        TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = TestingSession()
+        try:
+            db.add(StockHolding(user_id=1, symbol="2330.TW", name="台積電", shares=100, cost_price=900, current_price=1000, currency="TWD"))
+            db.add(StockHolding(user_id=1, symbol="NVDA", name="NVIDIA", shares=10, cost_price=120, current_price=140, currency="USD"))
+            db.commit()
+
+            with patch("app.services.stock_service.get_usd_to_twd_rate", return_value=32.0):
+                # 1. UPSERT 模式：更新 2330、新增 0050，保留 NVDA
+                res1 = apply_stock_screenshot_updates(
+                    db=db,
+                    user_id=1,
+                    items=[
+                        StockScreenshotApplyItem(symbol="2330", name="台積電", shares=200, cost_price=950, current_price=1050, currency="TWD"),
+                        StockScreenshotApplyItem(symbol="0050", name="元大台灣50", shares=100, cost_price=180, current_price=190, currency="TWD"),
+                    ],
+                    replace_missing=False,
+                )
+                self.assertEqual(res1.updated_count, 1)
+                self.assertEqual(res1.created_count, 1)
+                self.assertEqual(res1.deleted_count, 0)
+                self.assertEqual(len(res1.portfolio.holdings), 3)
+
+                # 2. REPLACE 模式：僅保留 2330，移除未出現的 0050 與 NVDA
+                res2 = apply_stock_screenshot_updates(
+                    db=db,
+                    user_id=1,
+                    items=[
+                        StockScreenshotApplyItem(symbol="2330.TW", name="台積電", shares=300, cost_price=960, current_price=1060, currency="TWD"),
+                    ],
+                    replace_missing=True,
+                )
+                self.assertEqual(res2.updated_count, 1)
+                self.assertEqual(res2.created_count, 0)
+                self.assertEqual(res2.deleted_count, 2)
+                self.assertEqual(len(res2.portfolio.holdings), 1)
+                self.assertEqual(res2.portfolio.holdings[0].shares, 300.0)
+        finally:
+            db.close()
+            Base.metadata.drop_all(bind=engine)
+
+    def test_stock_screenshot_endpoints(self):
+        from fastapi.testclient import TestClient
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from sqlalchemy.pool import StaticPool
+        from app.main import app
+        from app.core.database import Base, get_db
+        from app.services.auth_service import get_current_user
+
+        engine = create_engine(
+            "sqlite:///:memory:",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = TestingSession()
+        user = User(id=1, username="testuser", password_hash="hashed", email="test@example.com")
+        db.add(user)
+        db.add(StockHolding(user_id=1, symbol="2330.TW", name="台積電", shares=100, cost_price=900, current_price=1000, currency="TWD"))
+        db.commit()
+
+        def override_get_db():
+            yield db
+
+        def override_get_current_user():
+            return user
+
+        app.dependency_overrides[get_db] = override_get_db
+        app.dependency_overrides[get_current_user] = override_get_current_user
+
+        try:
+            client = TestClient(app)
+            mock_parsed = {
+                "success": True,
+                "broker_name": "國泰證券",
+                "summary": "辨識到 2 檔持股",
+                "items": [
+                    {"symbol": "2330", "name": "台積電", "shares": 150, "cost_price": 920, "current_price": 1050, "currency": "TWD"},
+                    {"symbol": "00878", "name": "國泰永續高股息", "shares": 1000, "cost_price": 22.5, "current_price": 23.1, "currency": "TWD"},
+                ],
+            }
+            with patch("app.routers.stocks.get_setting", return_value="fake-gemini-key"), \
+                 patch("app.routers.stocks.parse_stock_holdings_screenshot_with_gemini", return_value=mock_parsed):
+                resp = client.post(
+                    "/api/stocks/parse-screenshot",
+                    files={"file": ("pnl.png", b"fake-image-bytes", "image/png")},
+                )
+            self.assertEqual(resp.status_code, 200)
+            body = resp.json()
+            self.assertTrue(body["success"])
+            self.assertEqual(body["broker_name"], "國泰證券")
+            self.assertEqual(len(body["items"]), 2)
+            self.assertEqual(body["items"][0]["action_hint"], "UPDATE")
+            self.assertEqual(body["items"][1]["action_hint"], "CREATE")
+
+            with patch("app.services.stock_service.get_usd_to_twd_rate", return_value=32.0):
+                apply_resp = client.post(
+                    "/api/stocks/batch-apply",
+                    json={
+                        "replace_missing": False,
+                        "items": [
+                            {"symbol": "2330.TW", "name": "台積電", "shares": 150, "cost_price": 920, "current_price": 1050, "currency": "TWD"},
+                            {"symbol": "00878.TW", "name": "國泰永續高股息", "shares": 1000, "cost_price": 22.5, "current_price": 23.1, "currency": "TWD"},
+                        ],
+                    },
+                )
+            self.assertEqual(apply_resp.status_code, 200)
+            apply_data = apply_resp.json()
+            self.assertEqual(apply_data["updated_count"], 1)
+            self.assertEqual(apply_data["created_count"], 1)
+            self.assertEqual(len(apply_data["portfolio"]["holdings"]), 2)
+        finally:
+            app.dependency_overrides.clear()
             db.close()
             Base.metadata.drop_all(bind=engine)
 

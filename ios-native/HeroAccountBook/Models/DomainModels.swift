@@ -409,6 +409,57 @@ struct StockRefreshResponse: Codable {
     let updated_count: Int?
 }
 
+struct ParsedStockHoldingItem: Codable, Identifiable, Equatable {
+    var localId: UUID = UUID()
+    var id: UUID { localId }
+    var symbol: String
+    var name: String
+    var shares: Double
+    var cost_price: Double
+    var current_price: Double
+    var currency: String
+    var matched_stock_id: Int?
+    var existing_shares: Double?
+    var existing_cost_price: Double?
+    var action_hint: String
+
+    enum CodingKeys: String, CodingKey {
+        case symbol, name, shares, cost_price, current_price, currency
+        case matched_stock_id, existing_shares, existing_cost_price, action_hint
+    }
+}
+
+struct StockScreenshotParseResponse: Codable {
+    let success: Bool
+    let error: String?
+    let broker_name: String?
+    let summary: String?
+    let items: [ParsedStockHoldingItem]
+}
+
+struct StockScreenshotApplyItem: Codable {
+    let symbol: String
+    let name: String?
+    let shares: Double
+    let cost_price: Double
+    let current_price: Double?
+    let currency: String
+}
+
+struct StockScreenshotApplyRequest: Codable {
+    let items: [StockScreenshotApplyItem]
+    let replace_missing: Bool
+}
+
+struct StockScreenshotApplyResponse: Codable {
+    let status: String
+    let message: String
+    let created_count: Int
+    let updated_count: Int
+    let deleted_count: Int
+    let portfolio: StockPortfolioSummary
+}
+
 // MARK: - Credit Card Installment Models
 
 struct InstallmentPlan: Codable, Identifiable, Equatable {

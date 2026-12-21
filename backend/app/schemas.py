@@ -478,6 +478,50 @@ class StockPortfolioSummary(BaseModel):
     holdings: List[StockHoldingResponse] = []
 
 
+class ParsedStockHoldingItem(BaseModel):
+    symbol: str
+    name: Optional[str] = None
+    shares: float
+    cost_price: float
+    current_price: float = 0.0
+    currency: str = "TWD"
+    matched_stock_id: Optional[int] = None
+    existing_shares: Optional[float] = None
+    existing_cost_price: Optional[float] = None
+    action_hint: str = "CREATE"  # "UPDATE" or "CREATE"
+
+
+class StockScreenshotParseResponse(BaseModel):
+    success: bool
+    error: Optional[str] = None
+    broker_name: Optional[str] = None
+    summary: Optional[str] = None
+    items: List[ParsedStockHoldingItem] = []
+
+
+class StockScreenshotApplyItem(BaseModel):
+    symbol: str
+    name: Optional[str] = None
+    shares: float
+    cost_price: float
+    current_price: Optional[float] = None
+    currency: str = "TWD"
+
+
+class StockScreenshotApplyRequest(BaseModel):
+    items: List[StockScreenshotApplyItem]
+    replace_missing: bool = False
+
+
+class StockScreenshotApplyResponse(BaseModel):
+    status: str = "success"
+    message: str
+    created_count: int = 0
+    updated_count: int = 0
+    deleted_count: int = 0
+    portfolio: StockPortfolioSummary
+
+
 # ================= 每月固定花費相關 Schema =================
 class RecurringExpenseBase(BaseModel):
     name: str

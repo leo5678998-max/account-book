@@ -53,6 +53,7 @@ struct AssetsAndBillsView: View {
     @State private var accountSheetMode: AccountSheetMode?
     @State private var stockSheetMode: StockSheetMode?
     @State private var reconcilingBill: Bill?
+    @State private var showStockScreenshotImport = false
 
     var body: some View {
         NavigationStack {
@@ -118,6 +119,10 @@ struct AssetsAndBillsView: View {
             }
             .sheet(item: $reconcilingBill) { bill in
                 BillReconciliationSheet(bill: bill)
+                    .environmentObject(store)
+            }
+            .sheet(isPresented: $showStockScreenshotImport) {
+                StockScreenshotImportSheet()
                     .environmentObject(store)
             }
         }
@@ -319,23 +324,33 @@ struct AssetsAndBillsView: View {
                                 .font(.title2.weight(.bold))
                         }
                         Spacer()
-                        Button {
-                            Task { await store.refreshStocks() }
-                        } label: {
-                            if store.isRefreshingStocks {
-                                HStack(spacing: 6) {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                    Text("更新中...")
+                        VStack(alignment: .trailing, spacing: 6) {
+                            Button {
+                                Task { await store.refreshStocks() }
+                            } label: {
+                                if store.isRefreshingStocks {
+                                    HStack(spacing: 6) {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                        Text("更新中...")
+                                            .font(.caption.weight(.bold))
+                                    }
+                                } else {
+                                    Label("更新報價", systemImage: "arrow.triangle.2.circlepath")
                                         .font(.caption.weight(.bold))
                                 }
-                            } else {
-                                Label("更新報價", systemImage: "arrow.triangle.2.circlepath")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(store.isRefreshingStocks)
+
+                            Button {
+                                showStockScreenshotImport = true
+                            } label: {
+                                Label("截圖匯入", systemImage: "photo.on.rectangle.angled")
                                     .font(.caption.weight(.bold))
                             }
+                            .buttonStyle(.bordered)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(store.isRefreshingStocks)
                     }
 
                     HStack {
@@ -359,10 +374,19 @@ struct AssetsAndBillsView: View {
 
             Section("持股明細 (\(store.stockPortfolio.holdings.count))") {
                 if store.stockPortfolio.holdings.isEmpty {
-                    Text("尚無股票部位，點選右上角「+」新增台股（如 2330.TW）或美股（如 NVDA、VOO）")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .listRowBackground(store.palette.cardBackground)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("尚無股票部位，點選右上角「+」新增，或直接上傳證券未實現損益截圖自動匯入")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Button {
+                            showStockScreenshotImport = true
+                        } label: {
+                            Label("上傳未實現損益截圖匯入", systemImage: "photo.on.rectangle.angled")
+                                .font(.caption.weight(.bold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .listRowBackground(store.palette.cardBackground)
                 } else {
                     ForEach(store.stockPortfolio.holdings) { st in
                         Button {

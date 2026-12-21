@@ -11,11 +11,22 @@ if sys.platform.startswith('win'):
         pass
 
 import yfinance as yf
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from sqlalchemy.orm import Session
 from datetime import datetime
+from ..core.time_utils import taipei_now
 from ..models import StockHolding
-from ..schemas import StockHoldingResponse, StockPortfolioSummary
+from ..schemas import (
+    StockHoldingResponse,
+    StockPortfolioSummary,
+    ParsedStockHoldingItem,
+    StockScreenshotApplyItem,
+    StockScreenshotApplyResponse,
+)
+
+STOCK_ACTION_CREATE = "CREATE"
+STOCK_ACTION_UPDATE = "UPDATE"
+DEFAULT_STOCK_CURRENCY = "TWD"
 
 # 常見熱門標的中文名映射 (可免去頻繁請求 info API)
 POPULAR_NAMES = {
@@ -348,5 +359,288 @@ def build_portfolio_summary(db: Session, user_id: int = 1) -> StockPortfolioSumm
         total_return_rate=total_return_rate,
         usd_to_twd_rate=usd_rate,
         holdings=holding_responses
+    )
+
+
+def _build_name_to_symbol_map() -> Dict[str, str]:
+    """建立熱門中文/英文名稱到標準股票代號的反向查詢表（優先保留 .TW）。"""
+    mapping: Dict[str, str] = {}
+    for symbol, display_name in POPULAR_NAMES.items():
+        key = display_name.strip().lower()
+        if key not in mapping or (symbol.endswith(".TW") and not mapping[key].endswith(".TW")):
+            mapping[key] = symbol
+        # 支援括號內外別名，例如 "NVIDIA (輝達)" -> "nvidia", "輝達"
+        if "(" in display_name and ")" in display_name:
+            prefix = display_name.split("(", 1)[0].strip().lower()
+            inside = display_name.split("(", 1)[1].split(")", 1)[0].strip().lower()
+            if prefix and prefix not in mapping:
+                mapping[prefix] = symbol
+            if inside and inside not in mapping:
+                mapping[inside] = symbol
+    return mapping
+
+
+_NAME_TO_SYMBOL = _build_name_to_symbol_map()
+_SUPPORTED_CURRENCY_CODES = {c["code"] for c in SUPPORTED_CURRENCIES}
+
+
+def strip_stock_exchange_suffix(symbol: str) -> str:
+    """移除台股 .TW / .TWO 後綴並轉大寫，供跨券商截圖比對使用。"""
+    cleaned = (symbol or "").strip().upper()
+    if cleaned.endswith(".TWO"):
+        return cleaned[:-4]
+    if cleaned.endswith(".TW"):
+        return cleaned[:-3]
+    return cleaned
+
+
+def _safe_non_negative_float(value: Any, default: float = 0.0) -> float:
+    """安全轉換為有限的非負浮點數。"""
+    if value is None:
+        return default
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(num) or num < 0:
+        return default
+    return num
+
+
+def _normalize_stock_currency(raw_currency: Any, resolved_symbol: str) -> str:
+    """正規化股票幣別，若未指定則依代號推斷 TWD 或 USD。"""
+    curr = str(raw_currency or "").strip().upper()
+    if curr in _SUPPORTED_CURRENCY_CODES:
+        return curr
+    if resolved_symbol.endswith(".TW") or resolved_symbol.endswith(".TWO"):
+        return DEFAULT_STOCK_CURRENCY
+    if resolved_symbol and "." not in resolved_symbol and re.match(r"^[A-Z]{1,6}$", resolved_symbol):
+        return "USD"
+    return DEFAULT_STOCK_CURRENCY
+
+
+def normalize_parsed_stock_holdings(raw_items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    純業務邏輯：正規化 AI 辨識出的券商持股明細。
+    - 解析或反查標準股票代號
+    - 驗證股數大於 0
+    - 若缺乏每股均價但有總成本，自動反算 cost_price = total_cost / shares
+    - 正規化幣別與名稱
+    """
+    normalized: List[Dict[str, Any]] = []
+    for raw in raw_items or []:
+        if not isinstance(raw, dict):
+            continue
+        shares = _to_valid_positive_float(raw.get("shares"))
+        if shares is None:
+            continue
+
+        raw_symbol = str(raw.get("symbol") or "").strip().upper()
+        raw_name = str(raw.get("name") or "").strip()
+
+        if not raw_symbol and raw_name:
+            raw_symbol = _NAME_TO_SYMBOL.get(raw_name.lower(), "")
+        if not raw_symbol:
+            continue
+
+        resolved_sym = resolve_symbol(raw_symbol)
+        cost_price = _safe_non_negative_float(raw.get("cost_price"), default=0.0)
+        if cost_price <= 0:
+            total_cost = _to_valid_positive_float(raw.get("total_cost"))
+            if total_cost is not None:
+                cost_price = round(total_cost / shares, 4)
+
+        current_price = _safe_non_negative_float(raw.get("current_price"), default=0.0)
+        currency = _normalize_stock_currency(raw.get("currency"), resolved_sym)
+        final_name = raw_name or POPULAR_NAMES.get(resolved_sym) or resolved_sym
+
+        normalized.append({
+            "symbol": resolved_sym,
+            "name": final_name,
+            "shares": round(shares, 6),
+            "cost_price": round(cost_price, 4),
+            "current_price": round(current_price, 4),
+            "currency": currency,
+        })
+    return normalized
+
+
+def match_parsed_holdings_to_existing(
+    parsed_items: List[Dict[str, Any]],
+    existing_holdings: List[Any],
+) -> List[ParsedStockHoldingItem]:
+    """
+    純業務邏輯：將截圖解析後的持股與使用者既有持股進行比對，標記 UPDATE 或 CREATE。
+    比對優先順序：完整代號 > 去除交易所後綴代號 > 標的名稱。
+    """
+    by_exact: Dict[str, Any] = {}
+    by_base: Dict[str, Any] = {}
+    by_name: Dict[str, Any] = {}
+
+    for h in existing_holdings:
+        sym = (getattr(h, "symbol", "") or "").strip().upper()
+        if sym:
+            by_exact[sym] = h
+            base = strip_stock_exchange_suffix(sym)
+            if base and base not in by_base:
+                by_base[base] = h
+        name = (getattr(h, "name", "") or "").strip().lower()
+        if name and name not in by_name:
+            by_name[name] = h
+
+    results: List[ParsedStockHoldingItem] = []
+    for item in parsed_items:
+        sym = str(item.get("symbol") or "").strip().upper()
+        name = str(item.get("name") or "").strip()
+        base = strip_stock_exchange_suffix(sym)
+
+        matched = (
+            by_exact.get(sym)
+            or (by_base.get(base) if base else None)
+            or (by_name.get(name.lower()) if name else None)
+        )
+
+        if matched is not None:
+            results.append(ParsedStockHoldingItem(
+                symbol=matched.symbol,
+                name=name or matched.name or matched.symbol,
+                shares=item["shares"],
+                cost_price=item["cost_price"],
+                current_price=item.get("current_price", 0.0),
+                currency=item.get("currency", matched.currency or DEFAULT_STOCK_CURRENCY),
+                matched_stock_id=matched.id,
+                existing_shares=matched.shares,
+                existing_cost_price=matched.cost_price,
+                action_hint=STOCK_ACTION_UPDATE,
+            ))
+        else:
+            results.append(ParsedStockHoldingItem(
+                symbol=sym,
+                name=name or POPULAR_NAMES.get(sym) or sym,
+                shares=item["shares"],
+                cost_price=item["cost_price"],
+                current_price=item.get("current_price", 0.0),
+                currency=item.get("currency", DEFAULT_STOCK_CURRENCY),
+                action_hint=STOCK_ACTION_CREATE,
+            ))
+    return results
+
+
+def apply_stock_screenshot_updates(
+    db: Session,
+    user_id: int,
+    items: List[StockScreenshotApplyItem],
+    replace_missing: bool = False,
+) -> StockScreenshotApplyResponse:
+    """
+    批次套用券商截圖持股更新至資料庫（支援 UPSERT 與選配的同步清理模式），並回傳最新投資組合彙總。
+    """
+    existing_holdings = db.query(StockHolding).filter(
+        StockHolding.user_id == user_id
+    ).all()
+
+    by_exact: Dict[str, StockHolding] = {}
+    by_base: Dict[str, StockHolding] = {}
+    by_name: Dict[str, StockHolding] = {}
+    for h in existing_holdings:
+        sym = (h.symbol or "").strip().upper()
+        if sym:
+            by_exact[sym] = h
+            base = strip_stock_exchange_suffix(sym)
+            if base and base not in by_base:
+                by_base[base] = h
+        if h.name:
+            by_name[h.name.strip().lower()] = h
+
+    now = taipei_now()
+    created_count = 0
+    updated_count = 0
+    deleted_count = 0
+    touched_ids = set()
+
+    for item in items:
+        if item.shares <= 0:
+            continue
+        resolved_sym = resolve_symbol(item.symbol)
+        base_sym = strip_stock_exchange_suffix(resolved_sym)
+        clean_name = (item.name or "").strip()
+        currency = _normalize_stock_currency(item.currency, resolved_sym)
+
+        matched = (
+            by_exact.get(resolved_sym)
+            or (by_base.get(base_sym) if base_sym else None)
+            or (by_name.get(clean_name.lower()) if clean_name else None)
+        )
+
+        # 決定現價：優先使用截圖/使用者確認價；若無則嘗試抓即時報價；最後退回成本價
+        final_price = _to_valid_positive_float(item.current_price)
+        final_name = clean_name or POPULAR_NAMES.get(resolved_sym)
+        if final_price is None:
+            quote = fetch_single_quote(matched.symbol if matched else resolved_sym)
+            if quote.get("price", 0) > 0:
+                final_price = quote["price"]
+                if not final_name and quote.get("name"):
+                    final_name = quote["name"]
+                if quote.get("currency"):
+                    currency = quote["currency"]
+            elif matched and matched.current_price and matched.current_price > 0:
+                final_price = matched.current_price
+            else:
+                final_price = item.cost_price
+
+        if matched is not None:
+            matched.shares = item.shares
+            matched.cost_price = item.cost_price
+            matched.current_price = final_price or item.cost_price
+            matched.currency = currency
+            if final_name:
+                matched.name = final_name
+            matched.updated_at = now
+            touched_ids.add(matched.id)
+            updated_count += 1
+        else:
+            new_holding = StockHolding(
+                user_id=user_id,
+                symbol=resolved_sym,
+                name=final_name or resolved_sym,
+                shares=item.shares,
+                cost_price=item.cost_price,
+                current_price=final_price or item.cost_price,
+                currency=currency,
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(new_holding)
+            db.flush()
+            touched_ids.add(new_holding.id)
+            by_exact[resolved_sym] = new_holding
+            if base_sym:
+                by_base[base_sym] = new_holding
+            created_count += 1
+
+    if replace_missing:
+        for h in existing_holdings:
+            if h.id not in touched_ids:
+                db.delete(h)
+                deleted_count += 1
+
+    db.commit()
+    portfolio = build_portfolio_summary(db, user_id=user_id)
+    parts = []
+    if updated_count:
+        parts.append(f"更新 {updated_count} 檔")
+    if created_count:
+        parts.append(f"新增 {created_count} 檔")
+    if deleted_count:
+        parts.append(f"移除 {deleted_count} 檔")
+    summary_text = "、".join(parts) if parts else "無變更"
+
+    return StockScreenshotApplyResponse(
+        status="success",
+        message=f"已套用截圖持股更新（{summary_text}）",
+        created_count=created_count,
+        updated_count=updated_count,
+        deleted_count=deleted_count,
+        portfolio=portfolio,
     )
 

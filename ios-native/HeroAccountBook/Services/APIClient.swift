@@ -99,6 +99,24 @@ final class APIClient {
         return try await execute(req)
     }
 
+    func uploadFile<T: Decodable>(path: String, fileData: Data, fileName: String, mimeType: String) async throws -> T {
+        let boundary = "Boundary-\(UUID().uuidString)"
+        var body = Data()
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: \(mimeType)\r\n\r\n".data(using: .utf8)!)
+        body.append(fileData)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+
+        let req = try buildRequest(
+            path: path,
+            method: "POST",
+            bodyData: body,
+            contentType: "multipart/form-data; boundary=\(boundary)"
+        )
+        return try await execute(req)
+    }
+
     func pingLatencyMs() async throws -> Int {
         let start = CFAbsoluteTimeGetCurrent()
         let req = try buildRequest(path: "/api/auth/config", method: "GET")

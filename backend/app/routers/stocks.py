@@ -1,5 +1,5 @@
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy.orm import Session
 
 from ..core.database import get_db
@@ -8,14 +8,22 @@ from ..schemas import (
     StockHoldingCreate,
     StockHoldingUpdate,
     StockHoldingResponse,
-    StockPortfolioSummary
+    StockPortfolioSummary,
+    StockScreenshotParseResponse,
+    StockScreenshotApplyRequest,
+    StockScreenshotApplyResponse,
 )
 from ..services.auth_service import get_current_user
+from ..services.accounting_service import get_setting
+from ..services.integrations.ai_parser import parse_stock_holdings_screenshot_with_gemini
 from ..services.stock_service import (
     fetch_single_quote,
     refresh_all_stock_prices,
     build_holding_response,
-    build_portfolio_summary
+    build_portfolio_summary,
+    normalize_parsed_stock_holdings,
+    match_parsed_holdings_to_existing,
+    apply_stock_screenshot_updates,
 )
 
 router = APIRouter(prefix="/api/stocks", tags=["Stocks"])
@@ -127,3 +135,63 @@ def refresh_stock_quotes(
     """手動觸發當前使用者所有持股市價更新（繞過短期快取強制抓取最新報價與匯率）"""
     count = refresh_all_stock_prices(db, user_id=current_user.id, force_refresh=True)
     return {"status": "success", "message": f"已成功更新 {count} 檔持股市價", "updated_count": count}
+
+
+@router.post("/parse-screenshot", response_model=StockScreenshotParseResponse)
+async def parse_stock_screenshot(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """上傳證券未實現損益截圖，使用使用者 BYOK Gemini API Key 解析並比對既有持股。"""
+    api_key = get_setting(db, "GEMINI_API_KEY", "", user_id=current_user.id)
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="尚未設定您的 Gemini API Key，請先至系統設定填入專屬金鑰後再試。",
+        )
+
+    file_bytes = await file.read()
+    if not file_bytes:
+        raise HTTPException(status_code=400, detail="上傳的圖片內容為空。")
+
+    raw_result = parse_stock_holdings_screenshot_with_gemini(
+        file_bytes=file_bytes,
+        filename=file.filename or "screenshot.png",
+        api_key=api_key,
+    )
+    if not raw_result.get("success"):
+        return StockScreenshotParseResponse(
+            success=False,
+            error=raw_result.get("error") or "AI 辨識失敗，請確認截圖清晰度或 API Key 額度。",
+        )
+
+    normalized = normalize_parsed_stock_holdings(raw_result.get("items") or [])
+    existing_holdings = db.query(StockHolding).filter(
+        StockHolding.user_id == current_user.id
+    ).all()
+    matched_items = match_parsed_holdings_to_existing(normalized, existing_holdings)
+
+    return StockScreenshotParseResponse(
+        success=True,
+        broker_name=raw_result.get("broker_name"),
+        summary=raw_result.get("summary"),
+        items=matched_items,
+    )
+
+
+@router.post("/batch-apply", response_model=StockScreenshotApplyResponse)
+def batch_apply_stock_screenshot(
+    req: StockScreenshotApplyRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """批次套用使用者確認後的截圖持股資料至投資組合。"""
+    if not req.items and not req.replace_missing:
+        raise HTTPException(status_code=400, detail="未提供任何要更新或新增的持股項目。")
+    return apply_stock_screenshot_updates(
+        db=db,
+        user_id=current_user.id,
+        items=req.items,
+        replace_missing=req.replace_missing,
+    )

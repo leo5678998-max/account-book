@@ -371,3 +371,87 @@ def parse_document_with_gemini(
             continue
 
     return {"success": False, "error": f"Gemini 辨識發生錯誤: {last_error}"}
+
+
+def parse_stock_holdings_screenshot_with_gemini(
+    file_bytes: bytes,
+    filename: str,
+    api_key: str,
+) -> Dict[str, Any]:
+    """
+    使用 Gemini 多模態模型辨識「證券未實現損益／庫存截圖」，
+    擷取每一檔股票之代號、名稱、股數、平均成本價、現價與幣別。
+    """
+    if not api_key:
+        return {"success": False, "error": "尚未設定 Gemini API Key，無法辨識證券截圖"}
+    if not file_bytes:
+        return {"success": False, "error": "上傳的圖片內容為空"}
+
+    ext = (filename or "").lower().split(".")[-1]
+    mime_type = "image/jpeg"
+    if ext == "png":
+        mime_type = "image/png"
+    elif ext == "webp":
+        mime_type = "image/webp"
+    elif ext == "heic":
+        mime_type = "image/heic"
+
+    prompt_instruction = """
+你是一位台灣與美股專業證券帳務助理。請仔細辨識這張「證券未實現損益／庫存明細截圖」（可能是元大投資先生、富邦、國泰、永豐大戶投、玉山富果、凱基、Firstrade、IB 或複委託畫面），並以嚴格 JSON 格式輸出所有持股：
+
+{
+  "broker_name": "券商名稱或畫面來源（若看不出可填 null）",
+  "summary": "一句話簡述辨識結果（例如：共辨識 3 檔台股／美股持股）",
+  "holdings": [
+    {
+      "symbol": "股票代號（台股上市如 2330.TW、0050.TW、00981A.TW；美股如 NVDA、VOO、AAPL；若只有中文名請查出標準代號）",
+      "name": "股票名稱（如 台積電、元大台灣50、NVIDIA）",
+      "shares": 1000.0,
+      "cost_price": 620.5,
+      "current_price": 980.0,
+      "currency": "TWD"
+    }
+  ]
+}
+
+【重要辨識規則】
+1. **張數與股數換算**：台灣券商若欄位標示為「張數」或「庫存(張)」（例如 `2張`、`0.5張`），請務必換算為實際 **股數**（1 張 = 1000 股，0.5 張 = 500 股）；若原本就顯示「股數 / 零股」（例如 `1,250股`、`350`），則直接填寫股數。
+2. **均價／成本價計算**：優先讀取「成本均價 / 買進均價 / 成交均價」；若畫面僅顯示「總成本 / 付出成本」而無單價，請自動用 `總成本 ÷ 股數` 算出 `cost_price`。
+3. **現價／市價計算**：優先讀取「現價 / 市價」；若僅顯示「市值」而無單價，請自動用 `市值 ÷ 股數` 算出 `current_price`（看不出可填 0）。
+4. **幣別判定**：台股與台幣 ETF 一律填 `"TWD"`；美股／複委託美元標的填 `"USD"`。
+5. **排除合計列**：請勿把畫面最上方或最下方的「合計 / 總計 / 總未實現損益」列當成一檔股票。
+6. 所有數字去掉千分位逗號與貨幣符號，僅回傳合法 JSON。
+""".strip()
+
+    client = genai.Client(api_key=api_key)
+    candidate_models = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+    last_error = ""
+
+    for model_name in candidate_models:
+        try:
+            file_part = types.Part.from_bytes(data=file_bytes, mime_type=mime_type)
+            response = client.models.generate_content(
+                model=model_name,
+                contents=[file_part, prompt_instruction],
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json"
+                ),
+            )
+            text_resp = response.text
+            if not text_resp:
+                continue
+
+            cleaned_json = text_resp.strip()
+            if cleaned_json.startswith("```"):
+                cleaned_json = re.sub(r"^```(?:json)?\s*", "", cleaned_json)
+                cleaned_json = re.sub(r"\s*```$", "", cleaned_json)
+
+            data = json.loads(cleaned_json)
+            data["success"] = True
+            return data
+        except Exception as e:
+            last_error = str(e)
+            print(f"[AI Stock Parser] 模型 {model_name} 呼叫失敗: {last_error}，嘗試下一個備用模型...")
+            continue
+
+    return {"success": False, "error": f"證券截圖 AI 辨識失敗: {last_error}"}

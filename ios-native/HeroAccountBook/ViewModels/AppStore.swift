@@ -895,6 +895,32 @@ final class AppStore: ObservableObject {
         }
     }
 
+    func parseStockScreenshot(fileData: Data, fileName: String, mimeType: String) async throws -> StockScreenshotParseResponse {
+        try await APIClient.shared.uploadFile(
+            path: "/api/stocks/parse-screenshot",
+            fileData: fileData,
+            fileName: fileName,
+            mimeType: mimeType
+        )
+    }
+
+    func applyStockScreenshotUpdates(items: [StockScreenshotApplyItem], replaceMissing: Bool) async -> StockScreenshotApplyResponse? {
+        do {
+            let req = StockScreenshotApplyRequest(items: items, replace_missing: replaceMissing)
+            let res: StockScreenshotApplyResponse = try await APIClient.shared.requestWithBody(
+                "/api/stocks/batch-apply",
+                method: "POST",
+                body: req
+            )
+            self.stockPortfolio = res.portfolio
+            showBanner(res.message)
+            return res
+        } catch {
+            showBanner("套用持股更新失敗：\(error.localizedDescription)", isError: true)
+            return nil
+        }
+    }
+
     // MARK: - Trends & AI Advisor
 
     func loadTrends(months: Int) async {
