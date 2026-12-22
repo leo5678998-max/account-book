@@ -13,18 +13,27 @@ struct RootView: View {
     private enum TransactionSheetMode: Identifiable {
         case add
         case edit(Transaction)
+        case repeatFrom(Transaction)
 
         var id: String {
             switch self {
             case .add: return "add"
             case .edit(let tx): return "edit-\(tx.id)"
+            case .repeatFrom(let tx): return "repeat-\(tx.id)"
             }
         }
 
         var editingTransaction: Transaction? {
             switch self {
-            case .add: return nil
             case .edit(let tx): return tx
+            case .add, .repeatFrom: return nil
+            }
+        }
+
+        var prefillTransaction: Transaction? {
+            switch self {
+            case .repeatFrom(let tx): return tx
+            case .add, .edit: return nil
             }
         }
     }
@@ -33,6 +42,7 @@ struct RootView: View {
     @State private var transactionSheetMode: TransactionSheetMode?
     @State private var showAIScannerSheet = false
     @State private var showSettingsSheet = false
+    @State private var showStockScreenshotImport = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -65,6 +75,9 @@ struct RootView: View {
                         },
                         onEditTransaction: { tx in
                             transactionSheetMode = .edit(tx)
+                        },
+                        onRepeatTransaction: { tx in
+                            transactionSheetMode = .repeatFrom(tx)
                         },
                         onOpenSettings: {
                             showSettingsSheet = true
@@ -127,9 +140,12 @@ struct RootView: View {
             }
         }
         .sheet(item: $transactionSheetMode) { mode in
-            TransactionFormSheet(editingTransaction: mode.editingTransaction)
-                .id(mode.id)
-                .environmentObject(store)
+            TransactionFormSheet(
+                editingTransaction: mode.editingTransaction,
+                prefillTransaction: mode.prefillTransaction
+            )
+            .id(mode.id)
+            .environmentObject(store)
         }
         .sheet(isPresented: $showAIScannerSheet) {
             AIScannerSheet()
@@ -137,6 +153,10 @@ struct RootView: View {
         }
         .sheet(isPresented: $showSettingsSheet) {
             SettingsSheet()
+                .environmentObject(store)
+        }
+        .sheet(isPresented: $showStockScreenshotImport) {
+            StockScreenshotImportSheet()
                 .environmentObject(store)
         }
         .fullScreenCover(isPresented: $store.shouldPresentOnboarding) {
@@ -184,6 +204,32 @@ struct RootView: View {
                 }
                 .frame(width: 64)
                 .accessibilityLabel("記一筆")
+                .contextMenu {
+                    Button {
+                        transactionSheetMode = .add
+                    } label: {
+                        Label("快速記一筆", systemImage: "square.and.pencil")
+                    }
+                    Button {
+                        showAIScannerSheet = true
+                    } label: {
+                        Label("AI 掃描收據／帳單", systemImage: "doc.viewfinder")
+                    }
+                    if store.settingsStatus.has_invoice_mcp_token {
+                        Button {
+                            Task { _ = await store.syncInvoicesFromMcp(days: 7) }
+                        } label: {
+                            Label("同步發票載具明細", systemImage: "barcode.viewfinder")
+                        }
+                    }
+                    if !store.isExpenseOnlyMode {
+                        Button {
+                            showStockScreenshotImport = true
+                        } label: {
+                            Label("截圖匯入股票持股", systemImage: "photo.on.rectangle.angled")
+                        }
+                    }
+                }
 
                 tabBarItem(
                     .assets,

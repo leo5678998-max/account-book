@@ -3,7 +3,7 @@ import SwiftUI
 enum AppConstants {
     static let defaultServerURL = "https://hero-account-book-leo.fly.dev"
     static let appDisplayName = "英雄記帳"
-    static let appVersion = "3.5.22 Native"
+    static let appVersion = "3.5.23 Native"
     static let oauthCallbackScheme = "heroaccountbook"
 
     enum StorageKeys {
@@ -15,6 +15,7 @@ enum AppConstants {
         static let courageAdvisorMode = "hero.courageAdvisorMode"
         static let appUsageMode = "hero.appUsageMode"
         static let onboardingCompleted = "hero.onboardingCompleted"
+        static let lastForegroundInvoiceSyncTs = "hero.lastFgInvoiceSyncTs"
     }
 
     enum AppUsageMode: String, CaseIterable, Identifiable, Codable {

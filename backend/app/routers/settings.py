@@ -14,6 +14,9 @@ from ..schemas import (
     InvoiceMcpTestResponse,
     InvoiceSyncRequest,
     InvoiceSyncResponse,
+    SuspectedDuplicatesResponse,
+    MergeDuplicateRequest,
+    DismissDuplicateRequest,
 )
 from ..services.accounting_service import (
     get_setting,
@@ -32,6 +35,9 @@ from ..services.onboarding_service import (
 from ..services.invoice_sync_service import (
     test_user_invoice_mcp,
     sync_user_invoices_from_mcp,
+    find_suspected_duplicate_pairs,
+    merge_duplicate_transactions,
+    dismiss_duplicate_pair,
 )
 from ..services.integrations.invoice_mcp_service import InvoiceMcpError
 from ..services.webhook_service import get_or_create_webhook_token
@@ -470,6 +476,51 @@ def sync_carrier_invoices(
     if res.get("status") == "skipped":
         raise HTTPException(status_code=400, detail=res.get("message", "尚未設定發票載具 MCP 金鑰"))
     return InvoiceSyncResponse(**res)
+
+
+@router.get("/api/invoices/suspected-duplicates", response_model=SuspectedDuplicatesResponse)
+def get_suspected_duplicates(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """取得近期疑似重複之『載具補記 vs 刷卡/手動記帳』消費配對"""
+    pairs = find_suspected_duplicate_pairs(db, user_id=current_user.id)
+    return SuspectedDuplicatesResponse(count=len(pairs), pairs=pairs)
+
+
+@router.post("/api/invoices/merge-duplicate")
+def merge_suspected_duplicate(
+    req: MergeDuplicateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """手動合併兩筆重複消費並可選擇記住店家名稱對照"""
+    try:
+        return merge_duplicate_transactions(
+            db,
+            user_id=current_user.id,
+            keep_tx_id=req.keep_tx_id,
+            remove_tx_id=req.remove_tx_id,
+            learn_alias=req.learn_alias,
+        )
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+
+@router.post("/api/invoices/dismiss-duplicate")
+def dismiss_suspected_duplicate(
+    req: DismissDuplicateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """將兩筆疑似重複消費標記為非同一筆，之後不再提示"""
+    key = dismiss_duplicate_pair(
+        db,
+        user_id=current_user.id,
+        tx_id_a=req.tx_id_a,
+        tx_id_b=req.tx_id_b,
+    )
+    return {"status": "success", "message": f"已忽略配對 {key}"}
 
 
 @router.get("/api/settings/calculate-insurance")

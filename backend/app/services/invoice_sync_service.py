@@ -58,6 +58,12 @@ MIN_MATCH_CONFIDENCE_SCORE = 50.0
 TIGHT_TIME_PROXIMITY_SECONDS = 900
 NON_CASH_POS_WINDOW_SECONDS = 7200
 CASH_BACKFILL_MARKER = "[載具補記]"
+SETTING_LEARNED_MERCHANT_ALIASES = "LEARNED_MERCHANT_ALIASES"
+SETTING_DISMISSED_DUPLICATE_PAIRS = "DISMISSED_DUPLICATE_PAIRS"
+SUSPECTED_DUP_WINDOW_HOURS = 48
+SUSPECTED_DUP_LOOKBACK_DAYS = 45
+SUSPECTED_DUP_AMOUNT_TOLERANCE = 1.0
+MAX_DISMISSED_PAIRS = 200
 
 GENERIC_PLACEHOLDER_DESCRIPTIONS = frozenset({
     "",
@@ -171,13 +177,23 @@ _CANONICAL_BRAND_SET = frozenset(canonical for canonical, _ in TAIWAN_MERCHANT_A
 # ==============================================================================
 # 純商業邏輯層 (Pure Business Logic - 無 DB Session 相依)
 # ==============================================================================
-def canonicalize_merchant_brand(raw: Optional[str]) -> str:
-    """純邏輯：將台灣電子發票法人名稱或商家字串正規化為標準品牌關鍵詞。"""
+def canonicalize_merchant_brand(
+    raw: Optional[str],
+    custom_aliases: Optional[Dict[str, str]] = None,
+) -> str:
+    """純邏輯：將台灣電子發票法人名稱或商家字串正規化為標準品牌關鍵詞，並優先套用使用者已學習之店家對照。"""
     if not raw or not isinstance(raw, str):
         return ""
     cleaned = raw.lower().strip()
     cleaned = re.sub(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", cleaned)
     cleaned = _WHITESPACE_RE.sub(" ", cleaned)
+
+    if custom_aliases:
+        # 依長度由長到短匹配使用者教過的店家別名
+        for alias_key, target_brand in sorted(custom_aliases.items(), key=lambda kv: len(kv[0]), reverse=True):
+            ak = (alias_key or "").strip().lower()
+            if ak and ak in cleaned:
+                return str(target_brand or ak).strip().lower()
 
     for canonical, aliases in TAIWAN_MERCHANT_ALIASES:
         for alias in aliases:
@@ -313,7 +329,11 @@ def compute_effective_time_gap_seconds(tx_dt: datetime, inv_dt: datetime) -> flo
     return min(raw_gap, taipei_shifted_gap)
 
 
-def score_invoice_tx_match(invoice: Dict[str, Any], tx: Dict[str, Any]) -> Optional[float]:
+def score_invoice_tx_match(
+    invoice: Dict[str, Any],
+    tx: Dict[str, Any],
+    custom_aliases: Optional[Dict[str, str]] = None,
+) -> Optional[float]:
     """
     純邏輯：評估一張電子發票與一筆既有帳本支出的匹配分數；若不匹配則回傳 None。
     """
@@ -339,8 +359,8 @@ def score_invoice_tx_match(invoice: Dict[str, Any], tx: Dict[str, Any]) -> Optio
     tx_desc = str(tx.get("description") or "").strip()
     inv_merchant = str(invoice.get("merchant") or "").strip()
 
-    tx_brand = canonicalize_merchant_brand(tx_desc)
-    inv_brand = canonicalize_merchant_brand(inv_merchant)
+    tx_brand = canonicalize_merchant_brand(tx_desc, custom_aliases=custom_aliases)
+    inv_brand = canonicalize_merchant_brand(inv_merchant, custom_aliases=custom_aliases)
     tx_generic = is_generic_tx_description(tx_desc)
     acc_type = str(tx.get("account_type") or "").upper()
     is_non_cash_account = acc_type != "CASH"
@@ -573,6 +593,7 @@ def sync_user_invoices_from_mcp(
     user_accounts = db.query(Account).filter(Account.user_id == user_id).all()
     account_map = {acc.id: acc for acc in user_accounts}
     learned_rules = get_learned_category_rules(db, user_id=user_id)
+    learned_aliases = get_learned_merchant_aliases(db, user_id=user_id)
 
     candidate_dicts: List[Dict[str, Any]] = []
     tx_by_id: Dict[int, Transaction] = {}
@@ -624,7 +645,7 @@ def sync_user_invoices_from_mcp(
         best_score = -1.0
         best_cand: Optional[Dict[str, Any]] = None
         for cand in candidate_dicts:
-            sc = score_invoice_tx_match(inv, cand)
+            sc = score_invoice_tx_match(inv, cand, custom_aliases=learned_aliases)
             if sc is not None and sc > best_score:
                 best_score = sc
                 best_cand = cand
@@ -825,3 +846,268 @@ def reconcile_duplicate_backfill_transactions(db: Session, user_id: int) -> Dict
 
     db.commit()
     return {"merged_count": len(merged_pairs), "merged_pairs": merged_pairs}
+
+
+def _extract_merchant_head(description: Optional[str]) -> str:
+    """從交易描述提取乾淨商家名稱（去除品項與 [載具補記] 標記）。"""
+    text = (description or "").replace(CASH_BACKFILL_MARKER, "").strip()
+    if "｜" in text:
+        text = text.split("｜", 1)[0].strip()
+    return text
+
+
+def get_learned_merchant_aliases(db: Session, user_id: int) -> Dict[str, str]:
+    """讀取使用者透過合併重複交易教會系統的「發票法人名稱 <-> 推播商家名稱」對照表。"""
+    raw = get_setting(db, SETTING_LEARNED_MERCHANT_ALIASES, "", user_id=user_id)
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            return {
+                str(k).strip().lower(): str(v).strip().lower()
+                for k, v in parsed.items()
+                if str(k).strip() and str(v).strip()
+            }
+    except Exception:
+        pass
+    return {}
+
+
+def save_learned_merchant_alias(
+    db: Session,
+    user_id: int,
+    invoice_merchant: Optional[str],
+    tx_description: Optional[str],
+) -> Optional[Tuple[str, str]]:
+    """儲存使用者教導的店家別名對應，供未來發票載具自動合併去重使用。"""
+    inv_head = _extract_merchant_head(invoice_merchant).lower()
+    tx_head = _extract_merchant_head(tx_description).lower()
+    if not inv_head or not tx_head or inv_head == tx_head:
+        return None
+    if is_generic_tx_description(tx_head):
+        return None
+
+    target_brand = canonicalize_merchant_brand(tx_head)
+    if not target_brand or len(target_brand) < 2:
+        return None
+
+    aliases = get_learned_merchant_aliases(db, user_id=user_id)
+    aliases[inv_head] = target_brand
+    stripped_inv = _CORP_SUFFIX_RE.sub("", inv_head).strip(" -_()（）")
+    if stripped_inv and len(stripped_inv) >= 2:
+        aliases[stripped_inv] = target_brand
+
+    save_setting(db, SETTING_LEARNED_MERCHANT_ALIASES, json.dumps(aliases, ensure_ascii=False), user_id=user_id)
+    return (inv_head, target_brand)
+
+
+def get_dismissed_duplicate_keys(db: Session, user_id: int) -> set:
+    """讀取使用者已標記「非同一筆」的忽略清單。"""
+    raw = get_setting(db, SETTING_DISMISSED_DUPLICATE_PAIRS, "", user_id=user_id)
+    if not raw:
+        return set()
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return {str(x) for x in parsed}
+    except Exception:
+        pass
+    return set()
+
+
+def _make_pair_key(id_a: int, id_b: int) -> str:
+    return f"{min(id_a, id_b)}:{max(id_a, id_b)}"
+
+
+def dismiss_duplicate_pair(db: Session, user_id: int, tx_id_a: int, tx_id_b: int) -> str:
+    """將指定兩筆交易標記為非同一筆消費，後續不再提示疑似重複。"""
+    key = _make_pair_key(tx_id_a, tx_id_b)
+    raw = get_setting(db, SETTING_DISMISSED_DUPLICATE_PAIRS, "", user_id=user_id)
+    items: List[str] = []
+    if raw:
+        try:
+            loaded = json.loads(raw)
+            if isinstance(loaded, list):
+                items = [str(x) for x in loaded]
+        except Exception:
+            items = []
+    if key not in items:
+        items.append(key)
+    if len(items) > MAX_DISMISSED_PAIRS:
+        items = items[-MAX_DISMISSED_PAIRS:]
+    save_setting(db, SETTING_DISMISSED_DUPLICATE_PAIRS, json.dumps(items, ensure_ascii=False), user_id=user_id)
+    db.commit()
+    return key
+
+
+def _build_dup_tx_snapshot(tx: Transaction, account_name: str) -> Dict[str, Any]:
+    items_summary = None
+    if tx.invoice_items_json:
+        try:
+            parsed = json.loads(tx.invoice_items_json)
+            if isinstance(parsed, list):
+                items_summary = format_invoice_items_summary(parsed) or None
+        except Exception:
+            pass
+    return {
+        "id": tx.id,
+        "amount": round(float(tx.amount), 2),
+        "date": tx.date.strftime("%Y-%m-%d %H:%M") if isinstance(tx.date, datetime) else str(tx.date),
+        "description": (tx.description or tx.category or "").strip(),
+        "category": tx.category,
+        "account_id": tx.account_id,
+        "account_name": account_name,
+        "invoice_number": tx.invoice_number,
+        "items_summary": items_summary,
+    }
+
+
+def find_suspected_duplicate_pairs(db: Session, user_id: int) -> List[Dict[str, Any]]:
+    """
+    找出近期帳本中「疑似重複」的成對支出（通常為一筆 [載具補記]/有發票 + 一筆無發票之刷卡推播/手動記帳），
+    提供使用者於 App 內單鍵確認合併並學習店家對應。
+    """
+    cutoff = datetime.now() - timedelta(days=SUSPECTED_DUP_LOOKBACK_DAYS)
+    txs = (
+        db.query(Transaction)
+        .filter(
+            Transaction.user_id == user_id,
+            Transaction.tx_type == TX_TYPE_EXPENSE,
+            Transaction.date >= cutoff,
+        )
+        .order_by(Transaction.date.desc(), Transaction.id.desc())
+        .all()
+    )
+
+    accounts = db.query(Account).filter(Account.user_id == user_id).all()
+    acc_map = {a.id: a for a in accounts}
+    dismissed = get_dismissed_duplicate_keys(db, user_id=user_id)
+    learned_aliases = get_learned_merchant_aliases(db, user_id=user_id)
+
+    invoice_txs = [t for t in txs if t.invoice_number]
+    plain_txs = [t for t in txs if not t.invoice_number]
+
+    pairs: List[Dict[str, Any]] = []
+    used_plain_ids = set()
+    used_inv_ids = set()
+
+    for itx in invoice_txs:
+        if itx.id in used_inv_ids:
+            continue
+        inv_head = _extract_merchant_head(itx.description)
+        inv_brand = canonicalize_merchant_brand(inv_head, custom_aliases=learned_aliases)
+
+        best_match: Optional[Transaction] = None
+        best_gap: float = 1e12
+
+        for ptx in plain_txs:
+            if ptx.id in used_plain_ids:
+                continue
+            pkey = _make_pair_key(itx.id, ptx.id)
+            if pkey in dismissed:
+                continue
+            if abs(float(itx.amount) - float(ptx.amount)) > SUSPECTED_DUP_AMOUNT_TOLERANCE:
+                continue
+            gap_sec = compute_effective_time_gap_seconds(ptx.date, itx.date)
+            if gap_sec > SUSPECTED_DUP_WINDOW_HOURS * 3600:
+                continue
+
+            ptx_head = _extract_merchant_head(ptx.description)
+            ptx_brand = canonicalize_merchant_brand(ptx_head, custom_aliases=learned_aliases)
+            if (
+                not is_generic_tx_description(ptx_head)
+                and ptx_brand in _CANONICAL_BRAND_SET
+                and inv_brand in _CANONICAL_BRAND_SET
+                and ptx_brand != inv_brand
+            ):
+                continue
+
+            if gap_sec < best_gap:
+                best_gap = gap_sec
+                best_match = ptx
+
+        if best_match is not None:
+            used_inv_ids.add(itx.id)
+            used_plain_ids.add(best_match.id)
+            gap_mins = int(round(best_gap / 60.0))
+            reason = f"金額相同（NT$ {int(round(itx.amount))}）且交易時間相距約 {gap_mins} 分鐘" if gap_mins < 120 else f"金額相同（NT$ {int(round(itx.amount))}）且於 48 小時內發生"
+            keep_acc = acc_map.get(best_match.account_id)
+            rem_acc = acc_map.get(itx.account_id)
+            pairs.append({
+                "pair_key": _make_pair_key(best_match.id, itx.id),
+                "keep_tx": _build_dup_tx_snapshot(best_match, keep_acc.name if keep_acc else "未知帳戶"),
+                "remove_tx": _build_dup_tx_snapshot(itx, rem_acc.name if rem_acc else "隨身錢包 (現金)"),
+                "time_gap_minutes": gap_mins,
+                "reason": reason,
+            })
+
+    return pairs
+
+
+def merge_duplicate_transactions(
+    db: Session,
+    user_id: int,
+    keep_tx_id: int,
+    remove_tx_id: int,
+    learn_alias: bool = True,
+) -> Dict[str, Any]:
+    """
+    手動合併兩筆疑似重複消費：將發票號碼與品項明細轉移至保留交易、刪除重複交易並回補餘額，
+    並可選學習兩者的店家名稱對照。
+    """
+    if keep_tx_id == remove_tx_id:
+        raise ValueError("保留與刪除的交易 ID 不能相同")
+
+    keep_tx = db.query(Transaction).filter(Transaction.id == keep_tx_id, Transaction.user_id == user_id).first()
+    remove_tx = db.query(Transaction).filter(Transaction.id == remove_tx_id, Transaction.user_id == user_id).first()
+    if not keep_tx or not remove_tx:
+        raise ValueError("找不到指定的交易紀錄，或無操作權限")
+
+    inv_num = remove_tx.invoice_number or keep_tx.invoice_number
+    inv_items_json = remove_tx.invoice_items_json or keep_tx.invoice_items_json
+
+    clean_remove_desc = (remove_tx.description or "").replace(CASH_BACKFILL_MARKER, "").strip()
+    clean_keep_desc = (keep_tx.description or "").replace(CASH_BACKFILL_MARKER, "").strip()
+
+    learned_pair = None
+    if learn_alias:
+        learned_pair = save_learned_merchant_alias(
+            db,
+            user_id=user_id,
+            invoice_merchant=clean_remove_desc,
+            tx_description=clean_keep_desc,
+        )
+
+    # 先決定合併後描述：若來源含有商品明細或更完整店名則優先採用，否則保留原本描述
+    if "｜" in clean_remove_desc:
+        merged_desc = clean_remove_desc
+    elif clean_keep_desc and not is_generic_tx_description(clean_keep_desc):
+        merged_desc = clean_keep_desc
+    else:
+        merged_desc = clean_remove_desc or clean_keep_desc
+
+    merged_cat = keep_tx.category
+    if (merged_cat or CATEGORY_DEFAULT) == CATEGORY_DEFAULT and remove_tx.category and remove_tx.category != CATEGORY_DEFAULT:
+        merged_cat = remove_tx.category
+
+    # 若保留交易原本沒有發票號碼、來源有，需先刪除來源再寫入，避免 UNIQUE 衝突
+    remove_transaction(db, remove_tx.id, rollback_balance=True, user_id=user_id)
+    db.flush()
+
+    keep_tx.invoice_number = inv_num
+    keep_tx.invoice_items_json = inv_items_json
+    keep_tx.description = merged_desc[:240]
+    keep_tx.category = merged_cat
+    db.commit()
+
+    return {
+        "status": "success",
+        "message": (
+            f"已合併重複消費並記住店家對應（{learned_pair[0]} → {learned_pair[1]}）"
+            if learned_pair
+            else "已合併重複消費並回補帳戶餘額"
+        ),
+        "keep_tx_id": keep_tx.id,
+        "removed_tx_id": remove_tx_id,
+    }

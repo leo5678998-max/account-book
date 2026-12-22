@@ -28,6 +28,8 @@ final class AppStore: ObservableObject {
     @Published var isSyncing: Bool = false
     @Published var isSyncingInvoices: Bool = false
     @Published var isRefreshingStocks: Bool = false
+    @Published var isAssetsRevealed: Bool = false
+    @Published var suspectedDuplicates: [SuspectedDuplicatePairItem] = []
     @Published var isOnline: Bool = true
     @Published var lastSyncedText: String = "尚未同步"
     @Published var bannerMessage: String?
@@ -358,9 +360,10 @@ final class AppStore: ObservableObject {
             async let trendsTask: MonthlyTrendsResponse? = fetchOptional("/api/analytics/monthly-trends?months=6")
             async let stTask: SettingsStatus? = fetchOptional("/api/settings")
             async let obTask: OnboardingStateResponse? = fetchOptional("/api/onboarding/state")
+            async let dupTask: SuspectedDuplicatesResponse? = fetchOptional("/api/invoices/suspected-duplicates")
 
-            let (me, catRes, rulesRes, stocks, plans, trends, st, ob) = await (
-                meTask, catTask, rulesTask, stocksTask, plansTask, trendsTask, stTask, obTask
+            let (me, catRes, rulesRes, stocks, plans, trends, st, ob, dupRes) = await (
+                meTask, catTask, rulesTask, stocksTask, plansTask, trendsTask, stTask, obTask, dupTask
             )
 
             if let me { self.currentUser = me }
@@ -370,6 +373,7 @@ final class AppStore: ObservableObject {
             if let plans { self.installments = plans }
             if let trends { self.monthlyTrends = trends }
             if let st { self.settingsStatus = st }
+            if let dupRes { self.suspectedDuplicates = dupRes.pairs }
             if let ob {
                 if let parsedMode = AppConstants.AppUsageMode(rawValue: ob.app_mode) {
                     self.appMode = parsedMode
@@ -388,6 +392,9 @@ final class AppStore: ObservableObject {
             persistCache()
             if !silent {
                 showBanner("已與 Fly.io 雲端同步最新帳本")
+            }
+            Task { [weak self] in
+                await self?.syncInvoicesFromMcpIfNeededOnForeground()
             }
         } catch let apiErr as APIError {
             if case .httpError(let statusCode, _) = apiErr, statusCode == 401 {
@@ -580,6 +587,63 @@ final class AppStore: ObservableObject {
         if let fetchedRules { self.categoryRules = fetchedRules.rules }
         self.lastSyncedText = "雲端已同步 \(Formatters.displayDateTime(Formatters.toAPIDateTime(Date())))"
         persistCache()
+    }
+
+    func updateTransactionCategory(_ tx: Transaction, newCategory: String) async {
+        guard tx.category != newCategory else { return }
+        let req = TransactionCreateRequest(
+            amount: tx.amount,
+            currency: tx.currency ?? "TWD",
+            original_amount: tx.original_amount ?? tx.amount,
+            exchange_rate: tx.exchange_rate ?? 1.0,
+            tx_type: tx.tx_type,
+            account_id: tx.account_id,
+            target_account_id: tx.target_account_id,
+            category: newCategory,
+            description: tx.description,
+            date: tx.date,
+            affects_balance: tx.affects_balance ?? true
+        )
+        _ = await saveTransaction(req, editingId: tx.id)
+    }
+
+    var frequentTransactionTemplates: [TransactionDraftTemplate] {
+        var bucket: [String: (count: Int, latestTx: Transaction, title: String)] = [:]
+        let recentExpenses = transactions.prefix(150).filter { $0.typeEnum == .expense }
+        for tx in recentExpenses {
+            let title = tx.merchantDisplayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty,
+                  title != tx.category,
+                  !title.contains("離線待同步") else {
+                continue
+            }
+            let roundedAmt = Int(tx.amount.rounded())
+            guard roundedAmt > 0 else { continue }
+            let key = "\(title.lowercased())_\(roundedAmt)"
+            if let existing = bucket[key] {
+                bucket[key] = (existing.count + 1, existing.latestTx, existing.title)
+            } else {
+                bucket[key] = (1, tx, title)
+            }
+        }
+        return bucket.values
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.latestTx.parsedDate > rhs.latestTx.parsedDate
+            }
+            .prefix(4)
+            .map { entry in
+                let shortName = entry.title.count > 8 ? String(entry.title.prefix(8)) + "…" : entry.title
+                return TransactionDraftTemplate(
+                    id: "\(entry.latestTx.id)-\(Int(entry.latestTx.amount.rounded()))",
+                    title: "\(shortName) $\(Int(entry.latestTx.amount.rounded()))",
+                    amount: entry.latestTx.amount,
+                    category: entry.latestTx.category,
+                    description: entry.title,
+                    accountId: entry.latestTx.account_id,
+                    txTypeRaw: entry.latestTx.tx_type
+                )
+            }
     }
 
     func saveTransaction(_ req: TransactionCreateRequest, editingId: Int? = nil) async -> Bool {
@@ -991,7 +1055,22 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func syncInvoicesFromMcp(days: Int = 30) async -> InvoiceSyncResponse? {
+    func syncInvoicesFromMcpIfNeededOnForeground() async {
+        guard settingsStatus.has_invoice_mcp_token,
+              settingsStatus.invoice_mcp_enabled,
+              !isSyncingInvoices else {
+            return
+        }
+        let nowTs = Date().timeIntervalSince1970
+        let lastTs = UserDefaults.standard.double(forKey: AppConstants.StorageKeys.lastForegroundInvoiceSyncTs)
+        guard nowTs - lastTs >= 3600 else {
+            return
+        }
+        UserDefaults.standard.set(nowTs, forKey: AppConstants.StorageKeys.lastForegroundInvoiceSyncTs)
+        _ = await syncInvoicesFromMcp(days: 7, silent: true)
+    }
+
+    func syncInvoicesFromMcp(days: Int = 30, silent: Bool = false) async -> InvoiceSyncResponse? {
         guard !isSyncingInvoices else { return nil }
         isSyncingInvoices = true
         defer { isSyncingInvoices = false }
@@ -1002,15 +1081,57 @@ final class AppStore: ObservableObject {
                 method: "POST",
                 body: InvoiceSyncRequest(days: days)
             )
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: AppConstants.StorageKeys.lastForegroundInvoiceSyncTs)
             await syncLedgerAfterMutation(refreshRules: false)
             if let st: SettingsStatus = await fetchOptional("/api/settings") {
                 self.settingsStatus = st
             }
-            showBanner(res.message)
+            if let dupRes: SuspectedDuplicatesResponse = await fetchOptional("/api/invoices/suspected-duplicates") {
+                self.suspectedDuplicates = dupRes.pairs
+            }
+            if !silent || res.merged_count > 0 || res.created_cash_count > 0 {
+                showBanner(res.message)
+            }
             return res
         } catch {
-            showBanner("發票載具同步失敗：\(error.localizedDescription)", isError: true)
+            if !silent {
+                showBanner("發票載具同步失敗：\(error.localizedDescription)", isError: true)
+            }
             return nil
+        }
+    }
+
+    func mergeSuspectedDuplicate(_ pair: SuspectedDuplicatePairItem, learnAlias: Bool = true) async -> Bool {
+        do {
+            let res: GenericActionResponse = try await APIClient.shared.requestWithBody(
+                "/api/invoices/merge-duplicate",
+                method: "POST",
+                body: MergeDuplicateRequest(
+                    keep_tx_id: pair.keep_tx.id,
+                    remove_tx_id: pair.remove_tx.id,
+                    learn_alias: learnAlias
+                )
+            )
+            suspectedDuplicates.removeAll { $0.id == pair.id }
+            await refreshAll(silent: true)
+            showBanner(res.message ?? "已合併重複消費並回補帳戶餘額")
+            return true
+        } catch {
+            showBanner("合併失敗：\(error.localizedDescription)", isError: true)
+            return false
+        }
+    }
+
+    func dismissSuspectedDuplicate(_ pair: SuspectedDuplicatePairItem) async {
+        do {
+            let _: GenericActionResponse = try await APIClient.shared.requestWithBody(
+                "/api/invoices/dismiss-duplicate",
+                method: "POST",
+                body: DismissDuplicateRequest(tx_id_a: pair.keep_tx.id, tx_id_b: pair.remove_tx.id)
+            )
+            suspectedDuplicates.removeAll { $0.id == pair.id }
+        } catch {
+            showBanner("操作失敗：\(error.localizedDescription)", isError: true)
         }
     }
 

@@ -4,6 +4,7 @@ struct TransactionsView: View {
     @EnvironmentObject var store: AppStore
     let onAddTransaction: () -> Void
     let onEditTransaction: (Transaction) -> Void
+    let onRepeatTransaction: (Transaction) -> Void
     let onOpenSettings: () -> Void
 
     enum SubTab: String, CaseIterable {
@@ -19,6 +20,8 @@ struct TransactionsView: View {
     @State private var selectedMonth: String = "ALL"
     @State private var expandedDayKeys: Set<String> = [Formatters.toAPIDateOnly(Date())]
     @State private var showAddRecurringSheet = false
+    @State private var showDuplicateMergeSheet = false
+    @State private var recategorizingTx: Transaction? = nil
 
     @State private var cachedGroups: [DailyTransactionGroup] = []
     @State private var cachedAvailableMonths: [String] = ["ALL"]
@@ -244,6 +247,14 @@ struct TransactionsView: View {
                 AddRecurringExpenseSheet()
                     .environmentObject(store)
             }
+            .sheet(isPresented: $showDuplicateMergeSheet) {
+                DuplicateMergeSheet()
+                    .environmentObject(store)
+            }
+            .sheet(item: $recategorizingTx) { tx in
+                QuickRecategorizeSheet(transaction: tx)
+                    .environmentObject(store)
+            }
         }
     }
 
@@ -314,6 +325,16 @@ struct TransactionsView: View {
                         .foregroundColor(.secondary)
                 }
                 .padding(.horizontal, 16)
+
+                if store.settingsStatus.has_invoice_mcp_token {
+                    invoiceSyncStatusPill
+                        .padding(.horizontal, 16)
+                }
+
+                if !store.suspectedDuplicates.isEmpty {
+                    suspectedDuplicatesBanner
+                        .padding(.horizontal, 16)
+                }
             }
 
             if cachedFilteredCount == 0 {
@@ -356,12 +377,29 @@ struct TransactionsView: View {
                                         )
                                     }
                                     .listRowBackground(store.palette.cardBackground)
-                                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                         Button(role: .destructive) {
                                             Task { await store.deleteTransaction(tx) }
                                         } label: {
                                             Label("刪除", systemImage: "trash.fill")
                                         }
+                                        if tx.typeEnum != .transfer {
+                                            Button {
+                                                recategorizingTx = tx
+                                            } label: {
+                                                Label("改分類", systemImage: "tag.fill")
+                                            }
+                                            .tint(store.palette.accent)
+                                        }
+                                    }
+                                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                        Button {
+                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            onRepeatTransaction(tx)
+                                        } label: {
+                                            Label("再記一筆", systemImage: "doc.on.doc.fill")
+                                        }
+                                        .tint(.green)
                                     }
                                 }
                             }
@@ -564,6 +602,133 @@ struct TransactionsView: View {
         .refreshable {
             await store.refreshAll(silent: false)
         }
+    }
+
+    private var invoiceSyncStatusPill: some View {
+        Button {
+            Task { _ = await store.syncInvoicesFromMcp(days: 7) }
+        } label: {
+            HStack(spacing: 8) {
+                if store.isSyncingInvoices {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: "barcode.viewfinder")
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(.green)
+                }
+                Text(
+                    store.isSyncingInvoices
+                        ? "發票載具同步中..."
+                        : "載具最後同步：\(store.settingsStatus.invoice_last_synced_at ?? "尚未同步")"
+                )
+                .font(.caption2.weight(.medium))
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+                Spacer()
+                Text("立即同步")
+                    .font(.caption2.weight(.bold))
+                    .foregroundColor(store.palette.accent)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(store.palette.cardBackground)
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(store.isSyncingInvoices)
+    }
+
+    private var suspectedDuplicatesBanner: some View {
+        Button {
+            showDuplicateMergeSheet = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.bold))
+                    .foregroundColor(.orange)
+                Text("發現 \(store.suspectedDuplicates.count) 組疑似重複消費（可一鍵合併回補餘額）")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                Spacer()
+                Text("檢視 ›")
+                    .font(.caption2.weight(.bold))
+                    .foregroundColor(.orange)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.orange.opacity(0.16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color.orange.opacity(0.45), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct QuickRecategorizeSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    let transaction: Transaction
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(transaction.merchantDisplayTitle)
+                            .font(.headline)
+                        Text("\(Formatters.twd(transaction.amount)) · 目前分類：\(transaction.category)")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(store.palette.cardBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) {
+                        ForEach(store.categories, id: \.self) { cat in
+                            let isSelected = cat == transaction.category
+                            Button {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                Task {
+                                    await store.updateTransactionCategory(transaction, newCategory: cat)
+                                    dismiss()
+                                }
+                            } label: {
+                                VStack(spacing: 6) {
+                                    Image(systemName: AppConstants.categoryIcon(for: cat))
+                                        .font(.title3.weight(.semibold))
+                                    Text(cat)
+                                        .font(.caption.weight(.bold))
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(isSelected ? store.palette.accent : store.palette.cardBackground)
+                                .foregroundColor(isSelected ? .white : .secondary)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(store.palette.backgroundPrimary.ignoresSafeArea())
+            .navigationTitle("快速變更分類（同步記憶）")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("關閉") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
     }
 }
 

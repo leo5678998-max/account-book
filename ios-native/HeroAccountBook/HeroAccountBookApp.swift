@@ -19,6 +19,8 @@ struct HeroAccountBookApp: App {
                         Task {
                             await store.refreshAll(silent: true)
                         }
+                    } else {
+                        store.isAssetsRevealed = false
                     }
                 }
         }

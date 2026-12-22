@@ -2,19 +2,16 @@ import SwiftUI
 
 struct DashboardView: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.scenePhase) private var scenePhase
     let onAddTransaction: () -> Void
     let onOpenAIScanner: () -> Void
     let onOpenSettings: () -> Void
     let onEditTransaction: (Transaction) -> Void
     let onSwitchTab: (MainTab) -> Void
 
-    @State private var isAssetsRevealed: Bool = false
-
     private func toggleAssetsVisibility() {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         withAnimation(.easeInOut(duration: 0.2)) {
-            isAssetsRevealed.toggle()
+            store.isAssetsRevealed.toggle()
         }
     }
 
@@ -87,14 +84,6 @@ struct DashboardView: View {
             }
             .refreshable {
                 await store.refreshAll(silent: false)
-            }
-            .onDisappear {
-                isAssetsRevealed = false
-            }
-            .onChange(of: scenePhase) { newPhase in
-                if newPhase != .active {
-                    isAssetsRevealed = false
-                }
             }
         }
     }
@@ -260,16 +249,24 @@ struct DashboardView: View {
                         Text(store.currentUser.map { "\($0.effectiveName) 的總淨資產" } ?? "個人總淨資產")
                             .font(.caption)
                             .foregroundColor(.white.opacity(0.75))
-                        Image(systemName: isAssetsRevealed ? "eye.fill" : "eye.slash.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.65))
+                        Button {
+                            toggleAssetsVisibility()
+                        } label: {
+                            Image(systemName: store.isAssetsRevealed ? "eye.fill" : "eye.slash.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.8))
+                                .padding(4)
+                                .background(Color.white.opacity(0.08))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    Text(isAssetsRevealed ? Formatters.twd(store.netWorth) : "NT$ ••••••")
+                    Text(store.isAssetsRevealed ? Formatters.twd(store.netWorth) : "NT$ ••••••")
                         .font(.system(size: 28, weight: .bold, design: .rounded))
                         .foregroundColor(.white)
                         .minimumScaleFactor(0.7)
                         .lineLimit(1)
-                    Text(isAssetsRevealed ? "\(store.lastSyncedText) · 長按隱藏" : "長按卡片顯示資產金額")
+                    Text(store.isAssetsRevealed ? "\(store.lastSyncedText) · 點眼睛或長按隱藏" : "點眼睛或長按卡片顯示資產")
                         .font(.caption2)
                         .foregroundColor(.white.opacity(0.55))
                 }
@@ -281,19 +278,19 @@ struct DashboardView: View {
             HStack(spacing: 12) {
                 metricPill(
                     title: "活存與現金",
-                    value: isAssetsRevealed ? Formatters.compactTWD(store.liquidCashBalance) : "•••••",
+                    value: store.isAssetsRevealed ? Formatters.compactTWD(store.liquidCashBalance) : "•••••",
                     color: store.palette.secondaryAccent
                 )
                 metricPill(
                     title: "台美股市值",
-                    value: isAssetsRevealed ? Formatters.twd(store.stockPortfolio.total_market_value_twd) : "•••••",
+                    value: store.isAssetsRevealed ? Formatters.twd(store.stockPortfolio.total_market_value_twd) : "•••••",
                     color: .cyan,
                     subtitle: store.stockPortfolio.holdings.isEmpty
                         ? nil
-                        : (isAssetsRevealed
+                        : (store.isAssetsRevealed
                             ? "損益 \(Formatters.twd(store.stockPortfolio.total_unrealized_pnl_twd, showSign: true))"
                             : "損益 ••••"),
-                    subtitleColor: !isAssetsRevealed
+                    subtitleColor: !store.isAssetsRevealed
                         ? .secondary
                         : (store.stockPortfolio.total_unrealized_pnl_twd >= 0
                             ? Color(red: 0.96, green: 0.40, blue: 0.52)
@@ -493,9 +490,14 @@ struct DashboardView: View {
             HStack {
                 Label("主要資金帳戶", systemImage: "building.columns.fill")
                     .font(.subheadline.weight(.semibold))
-                Image(systemName: isAssetsRevealed ? "eye.fill" : "eye.slash.fill")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+                Button {
+                    toggleAssetsVisibility()
+                } label: {
+                    Image(systemName: store.isAssetsRevealed ? "eye.fill" : "eye.slash.fill")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                .buttonStyle(.plain)
                 Spacer()
                 Button {
                     onSwitchTab(.assets)
@@ -527,14 +529,14 @@ struct DashboardView: View {
                                 .foregroundColor(.secondary)
                         }
                         Spacer()
-                        Text(isAssetsRevealed ? Formatters.currency(acc.balance, code: acc.currency) : maskedBalance(currency: acc.currency))
+                        Text(store.isAssetsRevealed ? Formatters.currency(acc.balance, code: acc.currency) : maskedBalance(currency: acc.currency))
                             .font(.subheadline.weight(.bold))
-                            .foregroundColor(isAssetsRevealed ? (acc.balance >= 0 ? .white : .red) : .secondary)
+                            .foregroundColor(store.isAssetsRevealed ? (acc.balance >= 0 ? .white : .red) : .secondary)
                     }
                     .padding(.vertical, 4)
                 }
-                if !isAssetsRevealed {
-                    Text("長按可顯示／隱藏帳戶餘額")
+                if !store.isAssetsRevealed {
+                    Text("點眼睛或長按可顯示／隱藏帳戶餘額")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
@@ -627,10 +629,16 @@ struct TransactionRowView: View {
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text((tx.description?.isEmpty == false) ? tx.description! : tx.category)
+                Text(tx.merchantDisplayTitle)
                     .font(.subheadline.weight(.semibold))
                     .foregroundColor(.white)
                     .lineLimit(1)
+                if let subtitle = tx.itemsSummarySubtitle {
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
                 HStack(spacing: 6) {
                     Text(tx.category)
                         .font(.caption2.weight(.medium))
@@ -640,12 +648,14 @@ struct TransactionRowView: View {
                         .clipShape(Capsule())
                     if let invNum = tx.invoice_number, !invNum.isEmpty {
                         let itemCount = tx.parsedInvoiceItems.count
-                        Text(itemCount > 0 ? "載具 \(itemCount) 項" : "載具")
+                        let isBackfill = tx.isBackfillTransaction
+                        let labelPrefix = isBackfill ? "載具補記" : "發票明細"
+                        Text(itemCount > 0 ? "\(labelPrefix) · \(itemCount)項" : labelPrefix)
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.green.opacity(0.18))
-                            .foregroundColor(.green)
+                            .background((isBackfill ? Color.orange : Color.green).opacity(0.18))
+                            .foregroundColor(isBackfill ? .orange : .green)
                             .clipShape(Capsule())
                     }
                     if accountName != "日常支出總帳" {

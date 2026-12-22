@@ -434,6 +434,42 @@ class InvoiceSyncResponse(BaseModel):
     details: List[InvoiceSyncDetailItem] = []
 
 
+class SuspectedDuplicateTxSnapshot(BaseModel):
+    id: int
+    amount: float
+    date: str
+    description: str
+    category: str
+    account_id: int
+    account_name: str
+    invoice_number: Optional[str] = None
+    items_summary: Optional[str] = None
+
+
+class SuspectedDuplicatePairItem(BaseModel):
+    pair_key: str
+    keep_tx: SuspectedDuplicateTxSnapshot
+    remove_tx: SuspectedDuplicateTxSnapshot
+    time_gap_minutes: int
+    reason: str
+
+
+class SuspectedDuplicatesResponse(BaseModel):
+    count: int = 0
+    pairs: List[SuspectedDuplicatePairItem] = []
+
+
+class MergeDuplicateRequest(BaseModel):
+    keep_tx_id: int
+    remove_tx_id: int
+    learn_alias: bool = True
+
+
+class DismissDuplicateRequest(BaseModel):
+    tx_id_a: int
+    tx_id_b: int
+
+
 # ================= 股票持股相關 Schema =================
 class StockHoldingBase(BaseModel):
     symbol: str

@@ -5,6 +5,12 @@ struct TransactionFormSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let editingTransaction: Transaction?
+    let prefillTransaction: Transaction?
+
+    init(editingTransaction: Transaction? = nil, prefillTransaction: Transaction? = nil) {
+        self.editingTransaction = editingTransaction
+        self.prefillTransaction = prefillTransaction
+    }
 
     @State private var txType: AppConstants.TransactionType = .expense
     @State private var amountText: String = ""
@@ -53,6 +59,30 @@ struct TransactionFormSheet: View {
                             Text(store.isExpenseOnlyMode ? "極簡支出模式：點選支付方式與分類即可秒記" : "自動連動支付方式扣款帳戶與雲端報表")
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
+                        }
+                    }
+                }
+
+                if editingTransaction == nil && !store.frequentTransactionTemplates.isEmpty {
+                    Section("常用快記（點一下秒填）") {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(store.frequentTransactionTemplates) { tpl in
+                                    Button {
+                                        applyQuickTemplate(tpl)
+                                    } label: {
+                                        Label(tpl.title, systemImage: AppConstants.categoryIcon(for: tpl.category))
+                                            .font(.caption.weight(.semibold))
+                                            .padding(.horizontal, 11)
+                                            .padding(.vertical, 7)
+                                            .background(store.palette.accent.opacity(0.18))
+                                            .foregroundColor(.white)
+                                            .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.vertical, 2)
                         }
                     }
                 }
@@ -141,17 +171,38 @@ struct TransactionFormSheet: View {
                     }
 
                     if txType != .transfer {
-                        Picker("消費分類", selection: $category) {
-                            ForEach(store.categories, id: \.self) { cat in
-                                Label(cat, systemImage: AppConstants.categoryIcon(for: cat)).tag(cat)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("消費分類")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 8)], spacing: 8) {
+                                ForEach(store.categories, id: \.self) { cat in
+                                    let isSelected = category == cat
+                                    Button {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        category = cat
+                                        hasManuallySelectedCategory = true
+                                        learnedCategoryHint = nil
+                                    } label: {
+                                        VStack(spacing: 5) {
+                                            Image(systemName: AppConstants.categoryIcon(for: cat))
+                                                .font(.system(size: 16, weight: .semibold))
+                                            Text(cat)
+                                                .font(.caption2.weight(isSelected ? .bold : .medium))
+                                                .lineLimit(1)
+                                                .minimumScaleFactor(0.8)
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .background(isSelected ? store.palette.accent : Color.white.opacity(0.06))
+                                        .foregroundColor(isSelected ? .white : .secondary)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
                         }
-                        .onChange(of: category) { _ in
-                            if !isAutoUpdatingCategory {
-                                hasManuallySelectedCategory = true
-                                learnedCategoryHint = nil
-                            }
-                        }
+                        .padding(.vertical, 4)
                     }
                 }
 
@@ -296,7 +347,41 @@ struct TransactionFormSheet: View {
             if let firstCat = store.categories.first {
                 category = firstCat
             }
+            if let copyTx = prefillTransaction {
+                hasManuallySelectedCategory = true
+                hasManuallySelectedTxType = true
+                txType = copyTx.typeEnum
+                amountText = String(format: "%.0f", copyTx.amount)
+                currency = copyTx.currency ?? "TWD"
+                category = copyTx.category
+                accountId = copyTx.account_id
+                descriptionText = copyTx.merchantDisplayTitle
+                if let matchedPM = store.paymentMethods.first(where: { $0.account_id == copyTx.account_id }) {
+                    selectedPaymentMethodId = matchedPM.id
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                    focusedField = .amount
+                }
+            }
         }
+    }
+
+    private func applyQuickTemplate(_ tpl: TransactionDraftTemplate) {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        isAutoUpdatingCategory = true
+        amountText = String(format: "%.0f", tpl.amount)
+        category = tpl.category
+        descriptionText = tpl.description
+        if store.accounts.contains(where: { $0.id == tpl.accountId }) {
+            accountId = tpl.accountId
+            if let matchedPM = store.paymentMethods.first(where: { $0.account_id == tpl.accountId }) {
+                selectedPaymentMethodId = matchedPM.id
+            }
+        }
+        hasManuallySelectedCategory = true
+        learnedCategoryHint = nil
+        isAutoUpdatingCategory = false
     }
 
     private func submit() {

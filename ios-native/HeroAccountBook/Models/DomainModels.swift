@@ -245,6 +245,53 @@ struct Transaction: Codable, Identifiable, Equatable {
     var yearMonth: String {
         Formatters.yearMonth(from: date)
     }
+
+    var isBackfillTransaction: Bool {
+        (description ?? "").contains("[載具補記]")
+    }
+
+    var cleanDescriptionText: String {
+        (description ?? "")
+            .replacingOccurrences(of: "[載具補記]", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var merchantDisplayTitle: String {
+        let cleaned = cleanDescriptionText
+        if cleaned.isEmpty {
+            return category
+        }
+        if let pipeIdx = cleaned.firstIndex(of: "｜") {
+            let head = String(cleaned[..<pipeIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !head.isEmpty {
+                return head
+            }
+        }
+        return cleaned
+    }
+
+    var itemsSummarySubtitle: String? {
+        let cleaned = cleanDescriptionText
+        if let pipeIdx = cleaned.firstIndex(of: "｜") {
+            let tail = String(cleaned[cleaned.index(after: pipeIdx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tail.isEmpty {
+                return tail
+            }
+        }
+        let items = parsedInvoiceItems
+        guard !items.isEmpty else { return nil }
+        let names = items.prefix(3).map { item -> String in
+            if let q = item.qty, q > 1 {
+                return "\(item.name)×\(String(format: "%g", q))"
+            }
+            return item.name
+        }
+        var summary = names.joined(separator: "、")
+        if items.count > 3 {
+            summary += " 等\(items.count)項"
+        }
+        return summary
+    }
 }
 
 struct TransactionCreateRequest: Codable {
@@ -608,4 +655,51 @@ struct ImapTestResponse: Codable {
 
 struct CategoryRulesResponse: Codable {
     let rules: [String: String]
+}
+
+struct SuspectedDuplicateTxSnapshot: Codable, Equatable {
+    let id: Int
+    let amount: Double
+    let date: String
+    let description: String
+    let category: String
+    let account_id: Int
+    let account_name: String
+    let invoice_number: String?
+    let items_summary: String?
+}
+
+struct SuspectedDuplicatePairItem: Codable, Identifiable, Equatable {
+    var id: String { pair_key }
+    let pair_key: String
+    let keep_tx: SuspectedDuplicateTxSnapshot
+    let remove_tx: SuspectedDuplicateTxSnapshot
+    let time_gap_minutes: Int
+    let reason: String
+}
+
+struct SuspectedDuplicatesResponse: Codable {
+    let count: Int
+    let pairs: [SuspectedDuplicatePairItem]
+}
+
+struct MergeDuplicateRequest: Codable {
+    let keep_tx_id: Int
+    let remove_tx_id: Int
+    let learn_alias: Bool
+}
+
+struct DismissDuplicateRequest: Codable {
+    let tx_id_a: Int
+    let tx_id_b: Int
+}
+
+struct TransactionDraftTemplate: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let amount: Double
+    let category: String
+    let description: String
+    let accountId: Int
+    let txTypeRaw: String
 }

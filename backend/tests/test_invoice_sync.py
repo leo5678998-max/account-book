@@ -541,6 +541,110 @@ class TestInvoiceMcpAndSyncService(unittest.TestCase):
         finally:
             db.close()
 
+    def test_suspected_duplicates_merge_learn_alias_and_dismiss_endpoints(self):
+        """驗證疑似重複偵測、手動合併＋學習店家別名、自動套用別名與忽略端點完整流程。"""
+        from datetime import datetime
+        from app.models import Account, Transaction, User
+        from app.services.invoice_sync_service import get_learned_merchant_aliases
+
+        db = self.Session()
+        try:
+            user = db.query(User).filter(User.id == 1).first()
+            card_acc = db.query(Account).filter(Account.id == self.credit_acc.id).first()
+            cash_acc = db.query(Account).filter(Account.id == self.cash_acc.id).first()
+
+            # 一組差距 6 小時、未知小店法人 vs 推播名 -> 不會自動合併，應出現在疑似重複清單
+            t_keep = Transaction(
+                user_id=1,
+                amount=150.0,
+                tx_type="EXPENSE",
+                account_id=card_acc.id,
+                category="飲食",
+                description="街邊小館",
+                date=datetime.now() - timedelta(hours=10),
+            )
+            t_dup = Transaction(
+                user_id=1,
+                amount=150.0,
+                tx_type="EXPENSE",
+                account_id=cash_acc.id,
+                category="飲食",
+                description="金好味飲食行｜排骨飯 [載具補記]",
+                date=datetime.now() - timedelta(hours=4),
+                invoice_number="AB99887766",
+                invoice_items_json=json.dumps([{"name": "排骨飯", "qty": 1, "amount": 150}], ensure_ascii=False),
+            )
+            # 另一組金額相同但不同日、不同店，用於測試 dismiss
+            t_keep2 = Transaction(
+                user_id=1,
+                amount=90.0,
+                tx_type="EXPENSE",
+                account_id=card_acc.id,
+                category="飲食",
+                description="深夜豆漿",
+                date=datetime.now() - timedelta(hours=8),
+            )
+            t_dup2 = Transaction(
+                user_id=1,
+                amount=90.0,
+                tx_type="EXPENSE",
+                account_id=cash_acc.id,
+                category="飲食",
+                description="巷口飲品行｜豆漿紅茶 [載具補記]",
+                date=datetime.now() - timedelta(hours=3),
+                invoice_number="CD11223344",
+            )
+            db.add_all([t_keep, t_dup, t_keep2, t_dup2])
+            db.commit()
+            db.refresh(t_keep)
+            db.refresh(t_dup)
+            db.refresh(t_keep2)
+            db.refresh(t_dup2)
+
+            headers = {"Authorization": f"Bearer {self.jwt_token}"}
+
+            # 1. 查詢疑似重複
+            list_resp = self.client.get("/api/invoices/suspected-duplicates", headers=headers)
+            self.assertEqual(list_resp.status_code, 200)
+            self.assertEqual(list_resp.json()["count"], 2)
+
+            # 2. 合併第一組並記住店家別名
+            merge_resp = self.client.post(
+                "/api/invoices/merge-duplicate",
+                json={"keep_tx_id": t_keep.id, "remove_tx_id": t_dup.id, "learn_alias": True},
+                headers=headers,
+            )
+            self.assertEqual(merge_resp.status_code, 200)
+
+            db.expire_all()
+            db.refresh(cash_acc)
+            self.assertEqual(cash_acc.balance, 3150.0)
+            aliases = get_learned_merchant_aliases(db, user_id=1)
+            self.assertIn("金好味飲食行", aliases)
+
+            # 驗證已學習的別名可跨 6 小時自動命中分數門檻
+            auto_score = score_invoice_tx_match(
+                {"amount": 150.0, "date": datetime.now(), "merchant": "金好味飲食行", "items": []},
+                {"amount": 150.0, "tx_type": "EXPENSE", "date": datetime.now() - timedelta(hours=6), "description": "街邊小館", "account_type": "CREDIT"},
+                custom_aliases=aliases,
+            )
+            self.assertIsNotNone(auto_score)
+            self.assertGreaterEqual(auto_score, 100.0)
+
+            # 3. 忽略第二組
+            dis_resp = self.client.post(
+                "/api/invoices/dismiss-duplicate",
+                json={"tx_id_a": t_keep2.id, "tx_id_b": t_dup2.id},
+                headers=headers,
+            )
+            self.assertEqual(dis_resp.status_code, 200)
+
+            list_resp2 = self.client.get("/api/invoices/suspected-duplicates", headers=headers)
+            self.assertEqual(list_resp2.status_code, 200)
+            self.assertEqual(list_resp2.json()["count"], 0)
+        finally:
+            db.close()
+
 
 if __name__ == "__main__":
     unittest.main()
