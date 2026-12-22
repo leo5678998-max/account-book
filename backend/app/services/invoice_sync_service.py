@@ -21,6 +21,7 @@ from .accounting_service import (
     get_default_debit_account,
     get_setting,
     record_transaction,
+    remove_transaction,
     save_setting,
 )
 from .category_memory_service import (
@@ -54,6 +55,9 @@ INVOICE_MATCH_WINDOW_HOURS = 36
 INVOICE_MATCH_AMOUNT_TOLERANCE = 1.0
 TAIWAN_UTC_OFFSET_HOURS = 8
 MIN_MATCH_CONFIDENCE_SCORE = 50.0
+TIGHT_TIME_PROXIMITY_SECONDS = 900
+NON_CASH_POS_WINDOW_SECONDS = 7200
+CASH_BACKFILL_MARKER = "[載具補記]"
 
 GENERIC_PLACEHOLDER_DESCRIPTIONS = frozenset({
     "",
@@ -80,7 +84,17 @@ TAIWAN_MERCHANT_ALIASES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("好市多", ("好市多", "costco")),
     ("大潤發", ("大潤發", "rt-mart", "rtmart")),
     ("星巴克", ("悠旅生活", "星巴克", "starbucks")),
-    ("路易莎", ("路易莎", "louisa")),
+    ("路易莎", ("路易莎", "louisa", "lu yi sha")),
+    ("50嵐", ("50嵐", "五十嵐", "50 lan", "wu shi lan")),
+    ("可不可", ("可不可", "kebuke")),
+    ("壽司郎", ("壽司郎", "sushiro", "shou szu lang")),
+    ("八方雲集", ("八方雲集", "bafang")),
+    ("鬼椒", ("鬼椒",)),
+    ("漢堡王", ("漢堡王", "burger king")),
+    ("艾波索", ("艾波索", "aposo")),
+    ("清心福全", ("清心福全", "清心")),
+    ("迷客夏", ("迷客夏", "milksha")),
+    ("麻古茶坊", ("麻古", "macu")),
     ("麥當勞", ("和德昌", "台灣麥當勞", "麥當勞", "mcdonald")),
     ("肯德基", ("富利餐飲", "肯德基", "kfc")),
     ("摩斯漢堡", ("安心食品", "摩斯", "mos burger")),
@@ -151,6 +165,7 @@ ITEM_CATEGORY_RULES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
 
 _CORP_SUFFIX_RE = re.compile(r"(股份有限公司|有限公司|分公司|企業社|商行|店)$")
 _WHITESPACE_RE = re.compile(r"\s+")
+_CANONICAL_BRAND_SET = frozenset(canonical for canonical, _ in TAIWAN_MERCHANT_ALIASES)
 
 
 # ==============================================================================
@@ -330,27 +345,46 @@ def score_invoice_tx_match(invoice: Dict[str, Any], tx: Dict[str, Any]) -> Optio
     acc_type = str(tx.get("account_type") or "").upper()
     is_non_cash_account = acc_type != "CASH"
 
-    # 若雙方各有具體不同品牌名稱（如「中油」vs「五十嵐」），嚴格禁止跨店誤合併
+    tx_desc_lower = tx_desc.lower()
+    inv_items = invoice.get("items") or []
+    has_item_overlap = (
+        len(tx_desc_lower) >= 2
+        and not tx_generic
+        and any(tx_desc_lower in str(it.get("name") or "").lower() for it in inv_items)
+    )
+    brand_matched = bool(
+        tx_brand
+        and inv_brand
+        and (tx_brand == inv_brand or tx_brand in inv_brand or inv_brand in tx_brand)
+    )
+
+    # 僅在雙方皆屬明確已知的不同連鎖品牌（如「中油」vs「50嵐」）時，才嚴格禁止跨店合併；
+    # 否則（例如發票法人「學銘小吃店」vs「八方雲集」、拼音 POS「LU YI SHA...」vs「路易莎」）依時間緊密度與品項比對判斷。
     if (
         not tx_generic
-        and tx_brand
-        and inv_brand
-        and tx_brand != inv_brand
-        and tx_brand not in inv_brand
-        and inv_brand not in tx_brand
+        and not brand_matched
+        and not has_item_overlap
+        and tx_brand in _CANONICAL_BRAND_SET
+        and inv_brand in _CANONICAL_BRAND_SET
     ):
-        # 唯一例外：推播是簡短英文字母 POS 代碼、時間差在 2 小時內且來自非現金卡帳戶
-        is_ascii_pos_stub = bool(tx_desc) and tx_desc.isascii() and len(tx_desc) <= 18
-        if not (is_ascii_pos_stub and is_non_cash_account and gap_sec <= 7200):
+        return None
+
+    if not brand_matched and not has_item_overlap and not tx_generic:
+        allow_by_time = (
+            gap_sec <= TIGHT_TIME_PROXIMITY_SECONDS
+            or (is_non_cash_account and gap_sec <= NON_CASH_POS_WINDOW_SECONDS)
+        )
+        if not allow_by_time:
             return None
 
     score = 40.0
     if abs(inv_amt - tx_amt) < 0.01:
         score += 20.0
 
-    # 商家品牌命中加高分
-    if tx_brand and inv_brand and (tx_brand == inv_brand or tx_brand in inv_brand or inv_brand in tx_brand):
+    if brand_matched:
         score += 45.0
+    elif has_item_overlap:
+        score += 30.0
     elif tx_generic:
         # 例如「Apple Pay 快速交易」無法顯示店名，需靠時間相近 + 非現金/同日精準命中
         if gap_sec > 12 * 3600:
@@ -358,6 +392,14 @@ def score_invoice_tx_match(invoice: Dict[str, Any], tx: Dict[str, Any]) -> Optio
         score += 25.0
         if is_non_cash_account:
             score += 10.0
+    else:
+        # 同金額且極近時間（刷卡推播 / LINE Pay 與 POS 電子發票幾乎同時產生）
+        if gap_sec <= 120:
+            score += 35.0
+        elif gap_sec <= TIGHT_TIME_PROXIMITY_SECONDS:
+            score += 28.0
+        elif is_non_cash_account and gap_sec <= NON_CASH_POS_WINDOW_SECONDS:
+            score += 18.0
 
     # 若發票本身明確標記為現金載具，僅在商家吻合或時間極近時才合併（否則優先留作現金補記）
     carrier_hint = f"{invoice.get('carrier_type') or ''} {invoice.get('payment_method') or ''}".lower()
@@ -679,3 +721,107 @@ def sync_user_invoices_from_mcp(
         "skipped_duplicate_count": skipped_duplicate_count,
         "details": details,
     }
+
+
+def reconcile_duplicate_backfill_transactions(db: Session, user_id: int) -> Dict[str, Any]:
+    """
+    將已產生的「[載具補記]」重複交易與既有刷卡／手動記帳紀錄進行二次比對合併，
+    把發票號碼與品項明細轉移至原消費紀錄，並移除重複的補記支出且回補帳戶餘額。
+    """
+    user_accounts = db.query(Account).filter(Account.user_id == user_id).all()
+    account_map = {acc.id: acc for acc in user_accounts}
+
+    backfill_txs = (
+        db.query(Transaction)
+        .filter(
+            Transaction.user_id == user_id,
+            Transaction.invoice_number.isnot(None),
+            Transaction.description.contains(CASH_BACKFILL_MARKER),
+        )
+        .order_by(Transaction.date.asc(), Transaction.id.asc())
+        .all()
+    )
+    plain_txs = (
+        db.query(Transaction)
+        .filter(
+            Transaction.user_id == user_id,
+            Transaction.invoice_number.is_(None),
+            Transaction.tx_type == TX_TYPE_EXPENSE,
+        )
+        .order_by(Transaction.date.asc(), Transaction.id.asc())
+        .all()
+    )
+
+    tx_by_id = {tx.id: tx for tx in plain_txs}
+    candidates = [
+        {
+            "id": tx.id,
+            "amount": tx.amount,
+            "tx_type": tx.tx_type,
+            "date": tx.date,
+            "description": tx.description,
+            "category": tx.category,
+            "invoice_number": tx.invoice_number,
+            "account_type": account_map[tx.account_id].account_type if tx.account_id in account_map else "",
+        }
+        for tx in plain_txs
+    ]
+
+    merged_pairs: List[Dict[str, Any]] = []
+    for btx in backfill_txs:
+        try:
+            items = json.loads(btx.invoice_items_json) if btx.invoice_items_json else []
+        except Exception:
+            items = []
+
+        raw_desc = (btx.description or "").replace(CASH_BACKFILL_MARKER, "").strip()
+        merchant_part = raw_desc.split("｜", 1)[0].strip() if "｜" in raw_desc else raw_desc
+        inv_proxy = {
+            "invoice_number": btx.invoice_number,
+            "date": btx.date,
+            "amount": btx.amount,
+            "merchant": merchant_part,
+            "items": items if isinstance(items, list) else [],
+        }
+
+        best_score = -1.0
+        best_cand: Optional[Dict[str, Any]] = None
+        for cand in candidates:
+            sc = score_invoice_tx_match(inv_proxy, cand)
+            if sc is not None and sc > best_score:
+                best_score = sc
+                best_cand = cand
+
+        if best_cand is None:
+            continue
+
+        target_tx = tx_by_id[best_cand["id"]]
+        inv_num = btx.invoice_number
+        items_json = btx.invoice_items_json
+        enriched_desc = raw_desc or target_tx.description
+
+        # 先刪除重複補記交易並回補餘額，再將發票號碼寫入原交易（避免 UNIQUE 衝突）
+        btx_id = btx.id
+        remove_transaction(db, btx_id, rollback_balance=True, user_id=user_id)
+        db.flush()
+
+        target_tx.invoice_number = inv_num
+        if items_json:
+            target_tx.invoice_items_json = items_json
+        if enriched_desc:
+            target_tx.description = enriched_desc
+        if (target_tx.category or CATEGORY_DEFAULT) == CATEGORY_DEFAULT and btx.category != CATEGORY_DEFAULT:
+            target_tx.category = btx.category
+
+        best_cand["invoice_number"] = inv_num
+        merged_pairs.append({
+            "removed_backfill_id": btx_id,
+            "merged_into_tx_id": target_tx.id,
+            "invoice_number": inv_num,
+            "amount": target_tx.amount,
+            "description": target_tx.description,
+            "score": best_score,
+        })
+
+    db.commit()
+    return {"merged_count": len(merged_pairs), "merged_pairs": merged_pairs}

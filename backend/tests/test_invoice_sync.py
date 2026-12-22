@@ -411,6 +411,136 @@ class TestInvoiceMcpAndSyncService(unittest.TestCase):
         self.assertEqual(inv["date"].strftime("%Y-%m-%d %H:%M:%S"), "2026-12-21 19:02:17")
         self.assertEqual(inv["items"], [{"name": "中●黃金烏龍拿鐵", "qty": 2.0, "amount": 120.0}])
 
+    def test_match_romanized_pos_franchise_legal_name_and_item_overlap(self):
+        """驗證拼音 POS、加盟店法人名稱與手動品項名稱皆可精準比對，且不會跨品牌誤合併。"""
+        from datetime import datetime
+        from app.services.invoice_sync_service import score_invoice_tx_match
+
+        # 1. 拼音 POS (22 字元) vs 路易莎法人全銜
+        sc1 = score_invoice_tx_match(
+            {
+                "amount": 72.0,
+                "date": datetime(2026, 12, 21, 10, 29, 3),
+                "merchant": "路易莎職人咖啡股份有限公司一四四營業所",
+                "items": [{"name": "Ｌ 咖啡拿鐵－中冰", "qty": 1, "amount": 72}],
+            },
+            {
+                "amount": 72.0,
+                "tx_type": "EXPENSE",
+                "date": datetime(2026, 12, 21, 10, 29, 45),
+                "description": "LU YI SHA JR REN KA FE",
+                "account_type": "CREDIT",
+            },
+        )
+        self.assertIsNotNone(sc1)
+        self.assertGreaterEqual(sc1, 80.0)
+
+        # 2. 加盟店法人 (學銘小吃店) vs 推播品牌 (八方雲集) 僅差 4 秒
+        sc2 = score_invoice_tx_match(
+            {
+                "amount": 84.0,
+                "date": datetime(2026, 12, 20, 14, 28, 3),
+                "merchant": "學銘小吃店",
+                "items": [{"name": "招牌鍋貼×12", "qty": 1, "amount": 84}],
+            },
+            {
+                "amount": 84.0,
+                "tx_type": "EXPENSE",
+                "date": datetime(2026, 12, 20, 14, 28, 7),
+                "description": "八方雲集土城學民店",
+                "account_type": "CREDIT",
+            },
+        )
+        self.assertIsNotNone(sc2)
+
+        # 3. 手動現金記帳品項名稱 (肉鬆飯糰) 命中發票品項
+        sc3 = score_invoice_tx_match(
+            {
+                "amount": 28.0,
+                "date": datetime(2026, 12, 11, 11, 43, 30),
+                "merchant": "7-ELEVEN",
+                "items": [{"name": "★御選肉鬆飯糰", "qty": 1, "amount": 28}],
+            },
+            {
+                "amount": 28.0,
+                "tx_type": "EXPENSE",
+                "date": datetime(2026, 12, 11, 19, 2, 0),
+                "description": "肉鬆飯糰",
+                "account_type": "CASH",
+            },
+        )
+        self.assertIsNotNone(sc3)
+
+        # 4. 明確不同已知連鎖品牌 (中油 vs 50嵐) 即使同金額短時間也不得誤合併
+        sc4 = score_invoice_tx_match(
+            {
+                "amount": 60.0,
+                "date": datetime(2026, 12, 21, 19, 2, 17),
+                "merchant": "50嵐 士林綠茶店",
+                "items": [],
+            },
+            {
+                "amount": 60.0,
+                "tx_type": "EXPENSE",
+                "date": datetime(2026, 12, 21, 19, 3, 0),
+                "description": "台灣中油",
+                "account_type": "CREDIT",
+            },
+        )
+        self.assertIsNone(sc4)
+
+    def test_reconcile_duplicate_backfill_transactions_restores_cash_balance(self):
+        """驗證二次去重合併工具能移除重複的 [載具補記] 交易、回補現金餘額並將發票明細轉移至原刷卡交易。"""
+        from datetime import datetime
+        from app.models import Account, Transaction
+        from app.services.invoice_sync_service import reconcile_duplicate_backfill_transactions
+
+        engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+        TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = TestingSession()
+        try:
+            card_acc = Account(user_id=1, name="星展", account_type="CREDIT", balance=10000.0)
+            cash_acc = Account(user_id=1, name="隨身錢包 (現金)", account_type="CASH", balance=916.0)
+            db.add_all([card_acc, cash_acc])
+            db.flush()
+
+            orig_tx = Transaction(
+                user_id=1,
+                amount=84.0,
+                tx_type="EXPENSE",
+                account_id=card_acc.id,
+                category="飲食",
+                description="八方雲集土城學民店",
+                date=datetime(2026, 12, 20, 14, 28, 7),
+            )
+            dup_tx = Transaction(
+                user_id=1,
+                amount=84.0,
+                tx_type="EXPENSE",
+                account_id=cash_acc.id,
+                category="飲食",
+                description="學銘小吃店｜招牌鍋貼×12 [載具補記]",
+                date=datetime(2026, 12, 20, 14, 28, 3),
+                invoice_number="HL21055063",
+                invoice_items_json=json.dumps([{"name": "招牌鍋貼×12", "qty": 1, "amount": 84}], ensure_ascii=False),
+            )
+            db.add_all([orig_tx, dup_tx])
+            db.commit()
+
+            res = reconcile_duplicate_backfill_transactions(db, user_id=1)
+            self.assertEqual(res["merged_count"], 1)
+
+            db.refresh(cash_acc)
+            db.refresh(orig_tx)
+            self.assertEqual(cash_acc.balance, 1000.0)
+            self.assertEqual(orig_tx.invoice_number, "HL21055063")
+            self.assertIn("招牌鍋貼×12", orig_tx.description)
+            self.assertNotIn("[載具補記]", orig_tx.description)
+            self.assertEqual(db.query(Transaction).filter(Transaction.user_id == 1).count(), 1)
+        finally:
+            db.close()
+
 
 if __name__ == "__main__":
     unittest.main()
