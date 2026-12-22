@@ -95,7 +95,7 @@ def parse_taiwan_invoice_datetime(raw_date: Any, raw_time: Any = None) -> Option
         return None
 
     combined = f"{date_str} {time_str}".strip() if (time_str and ":" not in date_str and "T" not in date_str) else date_str
-    cleaned = re.sub(r"[+-]\d{2}:\d{2}$", "", combined).rstrip("Z").strip()
+    cleaned = re.sub(r"\s*[+-]\d{2}:?\d{2}$", "", combined).rstrip("Z").strip()
 
     # 嘗試民國年開頭 (例如 115/12/13 或 115-12-13)
     roc_match = re.match(r"^(\d{3})[/-](\d{1,2})[/-](\d{1,2})(?:\s+(\d{1,2}:\d{2}(?::\d{2})?))?$", cleaned)
@@ -180,14 +180,11 @@ def _normalize_invoice_items(raw_items: Any) -> List[Dict[str, Any]]:
             item.get("qty") if item.get("qty") is not None else item.get("quantity"),
             default=1.0,
         )
-        amt = _coerce_float(
-            item.get("amount")
-            if item.get("amount") is not None
-            else (item.get("subtotal") if item.get("subtotal") is not None else item.get("unit_price")),
-            default=0.0,
+        amt_raw = next(
+            (item.get(k) for k in ("amount", "total_price", "subtotal", "unit_price", "price") if item.get(k) is not None),
+            None,
         )
-        if amt == 0.0 and item.get("price") is not None:
-            amt = _coerce_float(item.get("price"), default=0.0)
+        amt = _coerce_float(amt_raw, default=0.0)
         normalized.append({
             "name": name,
             "qty": round(qty, 2) if qty > 0 else 1.0,
@@ -218,7 +215,8 @@ def normalize_mcp_invoice_record(raw: Dict[str, Any]) -> Optional[Dict[str, Any]
         return None
 
     raw_date = (
-        raw.get("invoice_date")
+        raw.get("invoice_datetime")
+        or raw.get("invoice_date")
         or raw.get("inv_date")
         or raw.get("invDate")
         or raw.get("date")
@@ -230,18 +228,21 @@ def normalize_mcp_invoice_record(raw: Dict[str, Any]) -> Optional[Dict[str, Any]
     if dt is None:
         return None
 
-    amount = _coerce_float(
-        raw.get("total_amount")
-        if raw.get("total_amount") is not None
-        else (
-            raw.get("amount")
-            if raw.get("amount") is not None
-            else (raw.get("total") if raw.get("total") is not None else raw.get("inv_amt"))
-        ),
-        default=0.0,
+    amt_raw = next(
+        (raw.get(k) for k in ("total_amount", "amount", "total", "inv_amt", "local_price", "price") if raw.get(k) is not None),
+        None,
     )
+    amount = _coerce_float(amt_raw, default=0.0)
     if amount <= 0:
         return None
+
+    seller_obj = raw.get("seller") if isinstance(raw.get("seller"), dict) else {}
+    seller_parent = str(seller_obj.get("parent_name") or "").strip()
+    seller_sub = str(seller_obj.get("name") or "").strip()
+    if seller_parent and seller_sub and seller_parent not in seller_sub:
+        seller_combined = f"{seller_parent} {seller_sub}"
+    else:
+        seller_combined = seller_parent or seller_sub
 
     merchant = str(
         raw.get("seller_name")
@@ -251,8 +252,21 @@ def normalize_mcp_invoice_record(raw: Dict[str, Any]) -> Optional[Dict[str, Any]
         or raw.get("shop_name")
         or raw.get("vendor")
         or raw.get("title")
+        or seller_combined
         or ""
     ).strip() or "雲端發票消費"
+
+    carrier_obj = raw.get("carrier") if isinstance(raw.get("carrier"), dict) else {}
+    carrier_type_val = (
+        raw.get("carrier_type")
+        or raw.get("carrier_name")
+        or raw.get("carrierName")
+        or carrier_obj.get("name")
+        or carrier_obj.get("type")
+        or ""
+    )
+    seller_ban_val = raw.get("seller_ban") or raw.get("sellerBan") or raw.get("ban") or seller_obj.get("tax_id") or ""
+    raw_cat_val = raw.get("category") or raw.get("inv_category") or seller_obj.get("category") or ""
 
     items = _normalize_invoice_items(
         raw.get("details")
@@ -268,10 +282,10 @@ def normalize_mcp_invoice_record(raw: Dict[str, Any]) -> Optional[Dict[str, Any]
         "date": dt,
         "amount": round(abs(amount), 2),
         "merchant": merchant,
-        "seller_ban": str(raw.get("seller_ban") or raw.get("sellerBan") or raw.get("ban") or "").strip() or None,
-        "carrier_type": str(raw.get("carrier_type") or raw.get("carrier_name") or raw.get("carrierName") or "").strip() or None,
+        "seller_ban": str(seller_ban_val).strip() or None,
+        "carrier_type": str(carrier_type_val).strip() or None,
         "payment_method": str(raw.get("payment_method") or raw.get("card_type") or raw.get("pay_type") or "").strip() or None,
-        "raw_category": str(raw.get("category") or raw.get("inv_category") or "").strip() or None,
+        "raw_category": str(raw_cat_val).strip() or None,
         "items": items,
     }
 
@@ -374,9 +388,18 @@ def extract_invoices_from_tool_result(result: Any) -> Tuple[List[Dict[str, Any]]
         elif isinstance(node, dict):
             if node.get("next_cursor") or node.get("nextCursor"):
                 next_cursor = str(node.get("next_cursor") or node.get("nextCursor"))
-            if node.get("has_more") and isinstance(node.get("page"), int):
+            paging_obj = node.get("paging")
+            if isinstance(paging_obj, dict):
+                try:
+                    cur_p = int(paging_obj.get("page") or 1)
+                    tot_p = int(paging_obj.get("total_pages") or 1)
+                    if cur_p < tot_p:
+                        next_page = cur_p + 1
+                except (TypeError, ValueError):
+                    pass
+            if next_page is None and node.get("has_more") and isinstance(node.get("page"), int):
                 next_page = int(node["page"]) + 1
-            elif node.get("next_page") is not None:
+            elif next_page is None and node.get("next_page") is not None:
                 try:
                     next_page = int(node["next_page"])
                 except (TypeError, ValueError):

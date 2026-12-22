@@ -355,6 +355,62 @@ class TestInvoiceMcpAndSyncService(unittest.TestCase):
             self.assertEqual(sync_json["created_cash_count"], 1)
             self.assertEqual(sync_json["details"][0]["category"], "飲食")
 
+    def test_invos_real_mcp_payload_parsing_and_paging(self):
+        """驗證實際發票存摺 MCP (invos.com.tw) 回傳格式之欄位解析與 paging.total_pages 分頁萃取。"""
+        from app.services.integrations.invoice_mcp_service import extract_invoices_from_tool_result
+
+        mcp_result = {
+            "content": [
+                {
+                    "type": "text",
+                    "text": json.dumps(
+                        {
+                            "paging": {"page": 1, "total_pages": 3},
+                            "invoices": [
+                                {
+                                    "id": 176454539,
+                                    "carrier": {"id": 3300220, "type": "3J0002", "name": "手機條碼"},
+                                    "currency": "TWD",
+                                    "invoice_datetime": "2026-12-21 19:02:17 +0800",
+                                    "invoice_number": "HJ44374025",
+                                    "items": [
+                                        {
+                                            "id": 1,
+                                            "name": "中●黃金烏龍拿鐵",
+                                            "total_price": "120.0000",
+                                            "quantity": "2.0000",
+                                            "unit_price": "60.0000",
+                                        }
+                                    ],
+                                    "local_price": "120",
+                                    "price": "120",
+                                    "seller": {
+                                        "tax_id": "42291655",
+                                        "category": "restaurant",
+                                        "name": "士林綠茶店",
+                                        "parent_name": "50嵐",
+                                    },
+                                }
+                            ],
+                        },
+                        ensure_ascii=False,
+                    ),
+                }
+            ]
+        }
+
+        invoices, _, next_page = extract_invoices_from_tool_result(mcp_result)
+        self.assertEqual(next_page, 2)
+        self.assertEqual(len(invoices), 1)
+        inv = invoices[0]
+        self.assertEqual(inv["invoice_number"], "HJ44374025")
+        self.assertEqual(inv["amount"], 120.0)
+        self.assertEqual(inv["merchant"], "50嵐 士林綠茶店")
+        self.assertEqual(inv["seller_ban"], "42291655")
+        self.assertEqual(inv["carrier_type"], "手機條碼")
+        self.assertEqual(inv["date"].strftime("%Y-%m-%d %H:%M:%S"), "2026-12-21 19:02:17")
+        self.assertEqual(inv["items"], [{"name": "中●黃金烏龍拿鐵", "qty": 2.0, "amount": 120.0}])
+
 
 if __name__ == "__main__":
     unittest.main()
