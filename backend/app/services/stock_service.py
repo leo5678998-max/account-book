@@ -394,15 +394,29 @@ def strip_stock_exchange_suffix(symbol: str) -> str:
     return cleaned
 
 
+def _coerce_stock_number(value: Any) -> Optional[float]:
+    """將數字或含有千分位逗號/單位字元的字串安全轉為有限浮點數。"""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        num = float(value)
+        return num if math.isfinite(num) else None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    multiplier = 1000.0 if "張" in raw else 1.0
+    cleaned = re.sub(r"[,$\sNT元股張]", "", raw, flags=re.IGNORECASE)
+    m = re.search(r"-?\d+(?:\.\d+)?", cleaned)
+    if not m:
+        return None
+    num = float(m.group(0)) * multiplier
+    return num if math.isfinite(num) else None
+
+
 def _safe_non_negative_float(value: Any, default: float = 0.0) -> float:
     """安全轉換為有限的非負浮點數。"""
-    if value is None:
-        return default
-    try:
-        num = float(value)
-    except (TypeError, ValueError):
-        return default
-    if not math.isfinite(num) or num < 0:
+    num = _coerce_stock_number(value)
+    if num is None or num < 0:
         return default
     return num
 
@@ -431,7 +445,8 @@ def normalize_parsed_stock_holdings(raw_items: List[Dict[str, Any]]) -> List[Dic
     for raw in raw_items or []:
         if not isinstance(raw, dict):
             continue
-        shares = _to_valid_positive_float(raw.get("shares"))
+        shares_num = _coerce_stock_number(raw.get("shares"))
+        shares = shares_num if (shares_num is not None and shares_num > 0) else None
         if shares is None:
             continue
 
@@ -446,9 +461,9 @@ def normalize_parsed_stock_holdings(raw_items: List[Dict[str, Any]]) -> List[Dic
         resolved_sym = resolve_symbol(raw_symbol)
         cost_price = _safe_non_negative_float(raw.get("cost_price"), default=0.0)
         if cost_price <= 0:
-            total_cost = _to_valid_positive_float(raw.get("total_cost"))
-            if total_cost is not None:
-                cost_price = round(total_cost / shares, 4)
+            tc_num = _coerce_stock_number(raw.get("total_cost"))
+            if tc_num is not None and tc_num > 0:
+                cost_price = round(tc_num / shares, 4)
 
         current_price = _safe_non_negative_float(raw.get("current_price"), default=0.0)
         currency = _normalize_stock_currency(raw.get("currency"), resolved_sym)

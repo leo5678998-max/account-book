@@ -324,10 +324,12 @@ class TestStockService(unittest.TestCase):
             mock_parsed = {
                 "success": True,
                 "broker_name": "國泰證券",
-                "summary": "辨識到 2 檔持股",
-                "items": [
-                    {"symbol": "2330", "name": "台積電", "shares": 150, "cost_price": 920, "current_price": 1050, "currency": "TWD"},
-                    {"symbol": "00878", "name": "國泰永續高股息", "shares": 1000, "cost_price": 22.5, "current_price": 23.1, "currency": "TWD"},
+                "summary": "辨識到 4 檔持股",
+                "holdings": [
+                    {"symbol": "0050", "name": "元大台灣50", "shares": "4,418", "cost_price": "90.33", "current_price": "88.95", "currency": "TWD"},
+                    {"symbol": "00981A", "name": "主動統一台股增長", "shares": 2000, "cost_price": 28.65, "current_price": 19.32, "currency": "TWD"},
+                    {"symbol": "2327", "name": "國巨*", "shares": 300, "cost_price": 501.5, "current_price": 321, "currency": "TWD"},
+                    {"symbol": "2330", "name": "台積電", "shares": 65, "cost_price": "2,246.28", "current_price": "2,120", "currency": "TWD"},
                 ],
             }
             with patch("app.routers.stocks.get_setting", return_value="fake-gemini-key"), \
@@ -340,9 +342,12 @@ class TestStockService(unittest.TestCase):
             body = resp.json()
             self.assertTrue(body["success"])
             self.assertEqual(body["broker_name"], "國泰證券")
-            self.assertEqual(len(body["items"]), 2)
-            self.assertEqual(body["items"][0]["action_hint"], "UPDATE")
-            self.assertEqual(body["items"][1]["action_hint"], "CREATE")
+            self.assertEqual(len(body["items"]), 4)
+            self.assertEqual(body["items"][0]["action_hint"], "CREATE")
+            self.assertEqual(body["items"][0]["shares"], 4418.0)
+            self.assertEqual(body["items"][3]["symbol"], "2330.TW")
+            self.assertEqual(body["items"][3]["action_hint"], "UPDATE")
+            self.assertEqual(body["items"][3]["cost_price"], 2246.28)
 
             with patch("app.services.stock_service.get_usd_to_twd_rate", return_value=32.0):
                 apply_resp = client.post(

@@ -166,7 +166,8 @@ async def parse_stock_screenshot(
             error=raw_result.get("error") or "AI 辨識失敗，請確認截圖清晰度或 API Key 額度。",
         )
 
-    normalized = normalize_parsed_stock_holdings(raw_result.get("items") or [])
+    raw_items = raw_result.get("items") or raw_result.get("holdings") or []
+    normalized = normalize_parsed_stock_holdings(raw_items)
     existing_holdings = db.query(StockHolding).filter(
         StockHolding.user_id == current_user.id
     ).all()

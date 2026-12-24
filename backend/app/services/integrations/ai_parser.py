@@ -279,7 +279,7 @@ def parse_document_with_gemini(
 """
 
     # 候選模型順序：優先使用快速穩定的 3.5-flash-lite，其次嘗試 3.8-flash，再次 3.1-flash-lite
-    candidate_models = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+    candidate_models = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash"]
     last_error = ""
 
     for model_name in candidate_models:
@@ -424,7 +424,7 @@ def parse_stock_holdings_screenshot_with_gemini(
 """.strip()
 
     client = genai.Client(api_key=api_key)
-    candidate_models = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+    candidate_models = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash"]
     last_error = ""
 
     for model_name in candidate_models:
@@ -447,6 +447,14 @@ def parse_stock_holdings_screenshot_with_gemini(
                 cleaned_json = re.sub(r"\s*```$", "", cleaned_json)
 
             data = json.loads(cleaned_json)
+            if isinstance(data, list):
+                data = {"holdings": data, "items": data}
+            elif isinstance(data, dict):
+                holdings_list = data.get("items") or data.get("holdings") or []
+                data["items"] = holdings_list
+                data["holdings"] = holdings_list
+            else:
+                continue
             data["success"] = True
             return data
         except Exception as e:
