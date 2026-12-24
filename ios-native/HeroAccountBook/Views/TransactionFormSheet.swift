@@ -94,9 +94,12 @@ struct TransactionFormSheet: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .onChange(of: txType) { _ in
+                    .onChange(of: txType) { newType in
                         if !isAutoUpdatingTxType {
                             hasManuallySelectedTxType = true
+                        }
+                        if newType == .transfer {
+                            ensureValidTransferTarget()
                         }
                     }
 
@@ -117,37 +120,41 @@ struct TransactionFormSheet: View {
                     }
                 }
 
-                if !store.paymentMethods.isEmpty && txType != .transfer {
-                    Section("選擇支付方式") {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(store.paymentMethods) { pm in
-                                    let isSelected = selectedPaymentMethodId == pm.id
-                                    Button {
-                                        selectedPaymentMethodId = pm.id
-                                        accountId = pm.account_id
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            Image(systemName: pm.icon)
-                                                .font(.caption.weight(.bold))
-                                            Text(pm.name)
-                                                .font(.caption.weight(.bold))
+                Section(store.isExpenseOnlyMode ? "支付與消費分類" : "支付方式、帳戶與分類") {
+                    if !store.paymentMethods.isEmpty && txType != .transfer {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("選擇支付方式")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(store.paymentMethods) { pm in
+                                        let isSelected = selectedPaymentMethodId == pm.id
+                                        Button {
+                                            selectedPaymentMethodId = pm.id
+                                            accountId = pm.account_id
+                                        } label: {
+                                            HStack(spacing: 6) {
+                                                Image(systemName: pm.icon)
+                                                    .font(.caption.weight(.bold))
+                                                Text(pm.name)
+                                                    .font(.caption.weight(.bold))
+                                            }
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 8)
+                                            .background(isSelected ? store.palette.accent : Color.white.opacity(0.08))
+                                            .foregroundColor(.white)
+                                            .clipShape(Capsule())
                                         }
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 8)
-                                        .background(isSelected ? store.palette.accent : Color.white.opacity(0.08))
-                                        .foregroundColor(.white)
-                                        .clipShape(Capsule())
+                                        .buttonStyle(.plain)
                                     }
-                                    .buttonStyle(.plain)
                                 }
+                                .padding(.vertical, 2)
                             }
-                            .padding(.vertical, 2)
                         }
+                        .padding(.vertical, 2)
                     }
-                }
 
-                Section(store.isExpenseOnlyMode ? "消費分類" : "扣款帳戶與分類") {
                     if !store.isExpenseOnlyMode {
                         if store.accounts.isEmpty {
                             Text("尚無可用帳戶，請先至「資產帳單」新增帳戶")
@@ -159,11 +166,21 @@ struct TransactionFormSheet: View {
                                     Text("\(acc.name) (\(Formatters.compactTWD(acc.balance)))").tag(acc.id)
                                 }
                             }
+                            .onChange(of: accountId) { _ in
+                                ensureValidTransferTarget()
+                            }
 
                             if txType == .transfer {
-                                Picker("轉入目標帳戶", selection: $targetAccountId) {
-                                    ForEach(store.accounts.filter { $0.id != accountId }) { acc in
-                                        Text(acc.name).tag(acc.id)
+                                let targetAccounts = store.accounts.filter { $0.id != accountId }
+                                if targetAccounts.isEmpty {
+                                    Text("至少需要 2 個資金帳戶才能執行轉帳")
+                                        .font(.caption)
+                                        .foregroundColor(.orange)
+                                } else {
+                                    Picker("轉入目標帳戶", selection: $targetAccountId) {
+                                        ForEach(targetAccounts) { acc in
+                                            Text(acc.name).tag(acc.id)
+                                        }
                                     }
                                 }
                             }
@@ -171,38 +188,7 @@ struct TransactionFormSheet: View {
                     }
 
                     if txType != .transfer {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("消費分類")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 8)], spacing: 8) {
-                                ForEach(store.categories, id: \.self) { cat in
-                                    let isSelected = category == cat
-                                    Button {
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        category = cat
-                                        hasManuallySelectedCategory = true
-                                        learnedCategoryHint = nil
-                                    } label: {
-                                        VStack(spacing: 5) {
-                                            Image(systemName: AppConstants.categoryIcon(for: cat))
-                                                .font(.system(size: 16, weight: .semibold))
-                                            Text(cat)
-                                                .font(.caption2.weight(isSelected ? .bold : .medium))
-                                                .lineLimit(1)
-                                                .minimumScaleFactor(0.8)
-                                        }
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 8)
-                                        .background(isSelected ? store.palette.accent : Color.white.opacity(0.06))
-                                        .foregroundColor(isSelected ? .white : .secondary)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                        .padding(.vertical, 4)
+                        categoryGridBlock
                     }
                 }
 
@@ -293,7 +279,12 @@ struct TransactionFormSheet: View {
                         submit()
                     }
                     .fontWeight(.bold)
-                    .disabled(isSaving || (Double(amountText) ?? 0) <= 0 || store.accounts.isEmpty)
+                    .disabled(
+                        isSaving
+                        || (Double(amountText) ?? 0) <= 0
+                        || store.accounts.isEmpty
+                        || (txType == .transfer && (targetAccountId <= 0 || targetAccountId == accountId))
+                    )
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -307,6 +298,61 @@ struct TransactionFormSheet: View {
             .onAppear {
                 populateInitialState()
             }
+        }
+    }
+
+    private var categoryGridBlock: some View {
+        let rows = stride(from: 0, to: store.categories.count, by: 4).map { idx in
+            Array(store.categories[idx..<min(idx + 4, store.categories.count)])
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("消費分類")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            VStack(spacing: 8) {
+                ForEach(rows.indices, id: \.self) { rIdx in
+                    HStack(spacing: 8) {
+                        ForEach(rows[rIdx], id: \.self) { cat in
+                            let isSelected = category == cat
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                category = cat
+                                hasManuallySelectedCategory = true
+                                learnedCategoryHint = nil
+                            } label: {
+                                VStack(spacing: 5) {
+                                    Image(systemName: AppConstants.categoryIcon(for: cat))
+                                        .font(.system(size: 16, weight: .semibold))
+                                    Text(cat)
+                                        .font(.caption2.weight(isSelected ? .bold : .medium))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(isSelected ? store.palette.accent : Color.white.opacity(0.06))
+                                .foregroundColor(isSelected ? .white : .secondary)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if rows[rIdx].count < 4 {
+                            ForEach(0..<(4 - rows[rIdx].count), id: \.self) { _ in
+                                Color.clear
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func ensureValidTransferTarget() {
+        let candidates = store.accounts.filter { $0.id != accountId }
+        if let first = candidates.first, !candidates.contains(where: { $0.id == targetAccountId }) {
+            targetAccountId = first.id
         }
     }
 
