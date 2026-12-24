@@ -182,7 +182,7 @@ struct RootView: View {
 
             HStack(spacing: 0) {
                 tabBarItem(.dashboard, title: "總覽", systemImage: "square.grid.2x2.fill")
-                tabBarItem(.transactions, title: "明細", systemImage: "list.bullet.rectangle.portrait.fill")
+                tabBarItem(.transactions, title: "消費記錄", systemImage: "list.bullet.rectangle.portrait.fill")
 
                 Button {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()

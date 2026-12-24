@@ -8,7 +8,7 @@ struct TransactionsView: View {
     let onOpenSettings: () -> Void
 
     enum SubTab: String, CaseIterable {
-        case ledger = "收支流水帳"
+        case ledger = "消費記錄"
         case recurring = "固定開銷 & 分期"
     }
 
@@ -17,14 +17,14 @@ struct TransactionsView: View {
     @State private var debouncedSearchText: String = ""
     @State private var searchDebounceTask: Task<Void, Never>?
     @State private var selectedTypeFilter: String = "ALL"
-    @State private var selectedMonth: String = "ALL"
+    @State private var selectedMonth: String = Formatters.yearMonthString(Date())
     @State private var expandedDayKeys: Set<String> = [Formatters.toAPIDateOnly(Date())]
     @State private var showAddRecurringSheet = false
     @State private var showDuplicateMergeSheet = false
     @State private var recategorizingTx: Transaction? = nil
 
     @State private var cachedGroups: [DailyTransactionGroup] = []
-    @State private var cachedAvailableMonths: [String] = ["ALL"]
+    @State private var cachedAvailableMonths: [String] = [Formatters.yearMonthString(Date()), "ALL"]
     @State private var cachedFilteredExpenseTotal: Double = 0
     @State private var cachedFilteredIncomeTotal: Double = 0
     @State private var cachedFilteredCount: Int = 0
@@ -145,7 +145,8 @@ struct TransactionsView: View {
             )
         }
 
-        cachedAvailableMonths = ["ALL"] + monthsSet.sorted(by: >)
+        monthsSet.insert(Formatters.yearMonthString(Date()))
+        cachedAvailableMonths = monthsSet.sorted(by: >) + ["ALL"]
         cachedFilteredExpenseTotal = totalExp
         cachedFilteredIncomeTotal = totalInc
         cachedFilteredCount = matchedCount
@@ -211,7 +212,7 @@ struct TransactionsView: View {
                 }
             }
             .background(store.palette.backgroundPrimary.ignoresSafeArea())
-            .navigationTitle(store.isExpenseOnlyMode ? "支出明細紀錄" : "收支記帳流水帳")
+            .navigationTitle(subTab == .ledger || store.isExpenseOnlyMode ? "消費記錄" : "固定開銷 & 分期")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -259,82 +260,27 @@ struct TransactionsView: View {
     }
 
     private var ledgerContent: some View {
-        VStack(spacing: 8) {
-            // Filter Controls
-            VStack(spacing: 8) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        filterChip(title: "全部", value: "ALL")
-                        filterChip(title: "支出", value: "EXPENSE")
-                        if !store.isExpenseOnlyMode {
-                            filterChip(title: "收入", value: "INCOME")
-                            filterChip(title: "轉帳", value: "TRANSFER")
-                        }
-                        filterChip(title: "退款", value: "REFUND")
+        VStack(spacing: 10) {
+            monthlySummaryHeaderCard
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
 
-                        Divider().frame(height: 18)
-
-                        Menu {
-                            ForEach(cachedAvailableMonths, id: \.self) { m in
-                                Button(m == "ALL" ? "全部月份" : m) {
-                                    selectedMonth = m
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "calendar")
-                                Text(selectedMonth == "ALL" ? "全部月份" : selectedMonth)
-                                Image(systemName: "chevron.down")
-                            }
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(store.palette.cardBackground)
-                            .foregroundColor(.white)
-                            .clipShape(Capsule())
-                        }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    filterChip(title: "全部", value: "ALL")
+                    filterChip(title: "支出", value: "EXPENSE")
+                    if !store.isExpenseOnlyMode {
+                        filterChip(title: "收入", value: "INCOME")
+                        filterChip(title: "轉帳", value: "TRANSFER")
                     }
-                    .padding(.horizontal, 16)
-                }
-
-                HStack {
-                    Text("支 \(Formatters.twd(cachedFilteredExpenseTotal))")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(AppConstants.TransactionType.expense.tintColor)
-                    Text("|")
-                        .foregroundColor(.secondary)
-                    Text("收 \(Formatters.twd(cachedFilteredIncomeTotal))")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(AppConstants.TransactionType.income.tintColor)
-                    Spacer()
-                    if !cachedGroups.isEmpty {
-                        Button {
-                            toggleExpandAll()
-                        } label: {
-                            Text(allDaysExpanded ? "僅展開今日" : "展開全部")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(store.palette.cardBackground)
-                                .foregroundColor(store.palette.accent)
-                                .clipShape(Capsule())
-                        }
-                    }
-                    Text("\(cachedFilteredCount) 筆")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+                    filterChip(title: "退款", value: "REFUND")
                 }
                 .padding(.horizontal, 16)
+            }
 
-                if store.settingsStatus.has_invoice_mcp_token {
-                    invoiceSyncStatusPill
-                        .padding(.horizontal, 16)
-                }
-
-                if !store.suspectedDuplicates.isEmpty {
-                    suspectedDuplicatesBanner
-                        .padding(.horizontal, 16)
-                }
+            if !store.suspectedDuplicates.isEmpty {
+                suspectedDuplicatesBanner
+                    .padding(.horizontal, 16)
             }
 
             if cachedFilteredCount == 0 {
@@ -347,16 +293,33 @@ struct TransactionsView: View {
                         size: 112,
                         cornerRadius: 20
                     )
-                    Text(store.palette.emptyFilteredTransactionsText)
-                        .font(.subheadline.weight(.semibold))
-                        .multilineTextAlignment(.center)
-                    Button("立即新增一筆", action: onAddTransaction)
-                        .font(.subheadline.weight(.bold))
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 10)
-                        .background(store.palette.accent)
-                        .foregroundColor(.white)
-                        .clipShape(Capsule())
+                    Text(
+                        selectedMonth == "ALL"
+                            ? store.palette.emptyFilteredTransactionsText
+                            : "\(monthDisplayLabel(selectedMonth)) 目前尚無符合條件的消費記錄"
+                    )
+                    .font(.subheadline.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    HStack(spacing: 10) {
+                        if selectedMonth != "ALL" {
+                            Button("查看歷史月份") {
+                                selectedMonth = "ALL"
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(store.palette.cardBackground)
+                            .foregroundColor(.white)
+                            .clipShape(Capsule())
+                        }
+                        Button("立即新增一筆", action: onAddTransaction)
+                            .font(.subheadline.weight(.bold))
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 10)
+                            .background(store.palette.accent)
+                            .foregroundColor(.white)
+                            .clipShape(Capsule())
+                    }
                 }
                 .padding(24)
                 Spacer()
@@ -604,6 +567,127 @@ struct TransactionsView: View {
         }
     }
 
+    private func monthDisplayLabel(_ m: String) -> String {
+        if m == "ALL" {
+            return "全部歷史月份"
+        }
+        let cur = Formatters.yearMonthString(Date())
+        return m == cur ? "\(m) (本月)" : m
+    }
+
+    private var monthlySummaryHeaderCard: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(cachedAvailableMonths, id: \.self) { m in
+                        Button {
+                            selectedMonth = m
+                        } label: {
+                            HStack {
+                                Text(monthDisplayLabel(m))
+                                if selectedMonth == m {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "calendar")
+                            .font(.caption.weight(.bold))
+                        Text(monthDisplayLabel(selectedMonth))
+                            .font(.caption.weight(.bold))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(store.palette.accent.opacity(0.22))
+                    .foregroundColor(.white)
+                    .clipShape(Capsule())
+                }
+
+                Text("\(cachedFilteredCount) 筆")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.white.opacity(0.08))
+                    .foregroundColor(.secondary)
+                    .clipShape(Capsule())
+
+                Spacer()
+
+                if !cachedGroups.isEmpty {
+                    Button {
+                        toggleExpandAll()
+                    } label: {
+                        Label(
+                            allDaysExpanded ? "僅今日" : "全展開",
+                            systemImage: allDaysExpanded ? "rectangle.compress.vertical" : "rectangle.expand.vertical"
+                        )
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.08))
+                        .foregroundColor(store.palette.accent)
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(selectedMonth == "ALL" ? "累積支出" : "當月支出")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Text(Formatters.twd(cachedFilteredExpenseTotal))
+                        .font(.headline.weight(.bold))
+                        .foregroundColor(AppConstants.TransactionType.expense.tintColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.black.opacity(0.18))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                if !store.isExpenseOnlyMode {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(selectedMonth == "ALL" ? "累積收入" : "當月收入")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Text(Formatters.twd(cachedFilteredIncomeTotal))
+                            .font(.headline.weight(.bold))
+                            .foregroundColor(AppConstants.TransactionType.income.tintColor)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.black.opacity(0.18))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+
+            if store.settingsStatus.has_invoice_mcp_token {
+                Divider().background(Color.white.opacity(0.08))
+                invoiceSyncStatusPill
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(store.palette.cardBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(store.palette.cardBorder, lineWidth: 1)
+                )
+        )
+    }
+
     private var invoiceSyncStatusPill: some View {
         Button {
             Task { _ = await store.syncInvoicesFromMcp(days: 7) }
@@ -630,10 +714,7 @@ struct TransactionsView: View {
                     .font(.caption2.weight(.bold))
                     .foregroundColor(store.palette.accent)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(store.palette.cardBackground)
-            .clipShape(Capsule())
+            .padding(.top, 2)
         }
         .buttonStyle(.plain)
         .disabled(store.isSyncingInvoices)
