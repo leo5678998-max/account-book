@@ -237,29 +237,29 @@ struct OnboardingWizardView: View {
                             HStack {
                                 Text(mode.title)
                                     .font(.headline.weight(.bold))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(.primary)
                                 Spacer()
                                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                    .foregroundColor(isSelected ? store.palette.secondaryAccent : .secondary)
+                                    .foregroundColor(isSelected ? store.palette.accent : .secondary)
                                     .font(.title3)
                             }
                             Text(mode.subtitle)
                                 .font(.caption)
-                                .foregroundColor(.white.opacity(0.75))
+                                .foregroundColor(.secondary)
                                 .multilineTextAlignment(.leading)
                         }
                     }
-                    .padding(16)
+                    .padding(DS.Spacing.lg)
                     .background(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
                             .fill(store.palette.cardBackground)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .stroke(isSelected ? store.palette.accent : store.palette.cardBorder, lineWidth: isSelected ? 2 : 1)
+                                RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+                                    .stroke(isSelected ? store.palette.accent : store.palette.cardBorder, lineWidth: isSelected ? 1.5 : 0.5)
                             )
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactileButtonStyle(haptic: true))
             }
         }
     }

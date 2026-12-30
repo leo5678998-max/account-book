@@ -3,7 +3,7 @@ import SwiftUI
 enum AppConstants {
     static let defaultServerURL = "https://hero-account-book-leo.fly.dev"
     static let appDisplayName = "英雄記帳"
-    static let appVersion = "3.5.25 Native"
+    static let appVersion = "3.6.0 Native"
     static let oauthCallbackScheme = "heroaccountbook"
 
     enum StorageKeys {
@@ -186,42 +186,72 @@ enum AppConstants {
     }
 }
 
+enum DS {
+    enum Radius {
+        static let sm: CGFloat = 8
+        static let md: CGFloat = 10
+        static let lg: CGFloat = 14
+        static let xl: CGFloat = 16
+    }
+
+    enum Spacing {
+        static let xs: CGFloat = 4
+        static let sm: CGFloat = 8
+        static let md: CGFloat = 12
+        static let lg: CGFloat = 16
+        static let xl: CGFloat = 24
+    }
+}
+
+struct TactileButtonStyle: ButtonStyle {
+    var scale: CGFloat = 0.97
+    var haptic: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1.0)
+            .opacity(configuration.isPressed ? 0.82 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
+            .onChange(of: configuration.isPressed) { pressed in
+                if pressed && haptic {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+            }
+    }
+}
+
 struct ThemePalette {
     let style: AppConstants.ThemeStyle
 
     var backgroundPrimary: Color {
-        switch style {
-        case .courage: return Color(red: 0.11, green: 0.08, blue: 0.14)
-        case .midnight: return Color(red: 0.06, green: 0.09, blue: 0.16)
-        }
+        Color(.systemGroupedBackground)
     }
 
     var cardBackground: Color {
-        switch style {
-        case .courage: return Color(red: 0.17, green: 0.12, blue: 0.21)
-        case .midnight: return Color(red: 0.11, green: 0.15, blue: 0.24)
-        }
+        Color(.secondarySystemGroupedBackground)
+    }
+
+    var elevatedSurface: Color {
+        Color(.tertiarySystemGroupedBackground)
+    }
+
+    var hairline: Color {
+        Color(.separator)
     }
 
     var cardBorder: Color {
-        switch style {
-        case .courage: return Color(red: 0.93, green: 0.45, blue: 0.67).opacity(0.26)
-        case .midnight: return Color(red: 0.38, green: 0.65, blue: 0.98).opacity(0.22)
-        }
+        Color(.separator).opacity(0.4)
     }
 
     var accent: Color {
         switch style {
-        case .courage: return Color(red: 0.93, green: 0.38, blue: 0.64)
-        case .midnight: return Color(red: 0.28, green: 0.58, blue: 0.98)
+        case .courage: return Color(.systemPink)
+        case .midnight: return Color(.systemBlue)
         }
     }
 
     var secondaryAccent: Color {
-        switch style {
-        case .courage: return Color(red: 0.62, green: 0.89, blue: 0.36)
-        case .midnight: return Color(red: 0.20, green: 0.83, blue: 0.60)
-        }
+        Color(.systemGreen)
     }
 
     var isCourageTheme: Bool {
@@ -276,48 +306,33 @@ struct ThemeArtworkBadge: View {
     let style: AppConstants.ThemeStyle
     let courageImageName: String
     let modernSystemImage: String
-    var size: CGFloat = 60
-    var cornerRadius: CGFloat = 16
+    var size: CGFloat = 52
+    var cornerRadius: CGFloat = 12
     var showBorder: Bool = false
 
     private var palette: ThemePalette { ThemePalette(style: style) }
 
     var body: some View {
+        let clampedRadius = min(max(cornerRadius, DS.Radius.sm), DS.Radius.xl)
         if style == .courage {
             Image(courageImageName)
                 .resizable()
                 .scaledToFill()
                 .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: clampedRadius, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(palette.accent.opacity(showBorder ? 0.65 : 0), lineWidth: showBorder ? 1.5 : 0)
+                    RoundedRectangle(cornerRadius: clampedRadius, style: .continuous)
+                        .stroke(palette.hairline.opacity(showBorder ? 0.5 : 0), lineWidth: 0.5)
                 )
         } else {
             ZStack {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [palette.accent.opacity(0.28), palette.secondaryAccent.opacity(0.18)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                RoundedRectangle(cornerRadius: clampedRadius, style: .continuous)
+                    .fill(palette.elevatedSurface)
                 Image(systemName: modernSystemImage)
-                    .font(.system(size: size * 0.42, weight: .semibold))
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [palette.accent, palette.secondaryAccent],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                    .font(.system(size: size * 0.4, weight: .semibold))
+                    .foregroundColor(palette.accent)
             }
             .frame(width: size, height: size)
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(palette.cardBorder, lineWidth: 1.2)
-            )
         }
     }
 }

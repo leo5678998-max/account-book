@@ -22,7 +22,7 @@ struct DashboardView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: DS.Spacing.xl) {
                     if store.currentUser?.isGuestAccount == true {
                         guestUpgradeBannerCard
                     }
@@ -45,9 +45,9 @@ struct DashboardView: View {
                         recentTransactionsCard
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
+                .padding(.horizontal, DS.Spacing.lg)
+                .padding(.top, DS.Spacing.sm)
+                .padding(.bottom, DS.Spacing.xl)
             }
             .background(store.palette.backgroundPrimary.ignoresSafeArea())
             .navigationTitle(store.palette.appTitle)
@@ -56,16 +56,12 @@ struct DashboardView: View {
                 ToolbarItem(placement: .navigationBarLeading) {
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(store.isOnline ? Color.green : Color.orange)
+                            .fill(store.isOnline ? Color(.systemGreen) : Color(.systemOrange))
                             .frame(width: 7, height: 7)
-                        Text(store.isSyncing ? "同步中" : (store.isOnline ? "雲端已連線" : "離線快取"))
-                            .font(.caption2.weight(.semibold))
-                            .foregroundColor(.white.opacity(0.85))
+                        Text(store.isSyncing ? "同步中" : (store.isOnline ? "已連線" : "離線"))
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(.secondary)
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Color.white.opacity(0.07))
-                    .clipShape(Capsule())
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 12) {
@@ -117,83 +113,75 @@ struct DashboardView: View {
             .buttonStyle(.plain)
             .disabled(store.isSigningInWithGoogle)
         }
-        .padding(12)
+        .padding(DS.Spacing.lg)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
                 .fill(store.palette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(store.palette.accent.opacity(0.45), lineWidth: 1)
-                )
         )
     }
 
     private var expenseOnlyHeroCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 14) {
+        VStack(alignment: .leading, spacing: DS.Spacing.lg) {
+            HStack(alignment: .center, spacing: DS.Spacing.md) {
                 ThemeArtworkBadge(
                     style: store.themeStyle,
                     courageImageName: "CourageCash",
                     modernSystemImage: "chart.pie.fill",
-                    size: 60,
-                    cornerRadius: 16,
-                    showBorder: true
+                    size: 48,
+                    cornerRadius: DS.Radius.md
                 )
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("本月累積總支出 (\(store.currentMonthKey))")
                         .font(.caption)
-                        .foregroundColor(.white.opacity(0.75))
+                        .foregroundColor(.secondary)
                     Text(Formatters.twd(store.currentMonthExpense))
-                        .font(.system(size: 28, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
+                        .font(.system(size: 30, weight: .bold).monospacedDigit())
+                        .foregroundColor(.primary)
                         .minimumScaleFactor(0.7)
                         .lineLimit(1)
                     Text(store.lastSyncedText)
-                        .font(.caption2)
-                        .foregroundColor(.white.opacity(0.55))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundColor(.secondary)
                 }
                 Spacer(minLength: 0)
             }
 
-            Divider().background(Color.white.opacity(0.15))
+            Divider()
 
-            HStack(spacing: 12) {
-                metricPill(title: "今日消費", value: Formatters.twd(store.todayExpense), color: AppConstants.TransactionType.expense.tintColor)
-                metricPill(title: "本月筆數", value: "\(store.currentMonthExpenseCount) 筆", color: store.palette.secondaryAccent)
+            HStack(spacing: 0) {
+                metricColumn(
+                    title: "今日消費",
+                    value: Formatters.twd(store.todayExpense),
+                    color: AppConstants.TransactionType.expense.tintColor
+                )
+                Divider().frame(height: 32)
+                metricColumn(
+                    title: "本月筆數",
+                    value: "\(store.currentMonthExpenseCount) 筆",
+                    color: .primary
+                )
+                .padding(.leading, DS.Spacing.md)
             }
         }
-        .padding(18)
+        .padding(DS.Spacing.lg)
         .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            store.palette.cardBackground,
-                            store.palette.accent.opacity(0.22)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .stroke(store.palette.cardBorder, lineWidth: 1)
-                )
+            RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
+                .fill(store.palette.cardBackground)
         )
     }
 
     private var expenseTopCategoriesCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: DS.Spacing.md) {
             HStack {
-                Label("本月前三大開銷分類", systemImage: "chart.bar.fill")
+                Text("本月前三大開銷分類")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 Button {
                     onSwitchTab(.trends)
                 } label: {
-                    Text("詳細圖表 ›")
-                        .font(.caption.weight(.semibold))
+                    Text("詳細圖表")
+                        .font(.caption.weight(.medium))
                         .foregroundColor(store.palette.accent)
                 }
             }
@@ -206,13 +194,13 @@ struct DashboardView: View {
                     .padding(.vertical, 6)
             } else {
                 ForEach(topCats, id: \.category) { item in
-                    VStack(spacing: 5) {
+                    VStack(spacing: 6) {
                         HStack {
                             Label(item.category, systemImage: AppConstants.categoryIcon(for: item.category))
-                                .font(.caption.weight(.semibold))
+                                .font(.caption.weight(.medium))
                             Spacer()
                             Text("\(Formatters.twd(item.amount)) (\(Int(item.pct))%)")
-                                .font(.caption.weight(.bold))
+                                .font(.caption.weight(.semibold).monospacedDigit())
                         }
                         ProgressView(value: min(max(item.pct / 100.0, 0), 1))
                             .tint(store.palette.accent)
@@ -221,289 +209,268 @@ struct DashboardView: View {
                 }
             }
         }
-        .padding(16)
+        .padding(DS.Spacing.lg)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
                 .fill(store.palette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(store.palette.cardBorder, lineWidth: 1)
-                )
         )
     }
 
     private var heroNetWorthCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 14) {
+        VStack(alignment: .leading, spacing: DS.Spacing.lg) {
+            HStack(alignment: .center, spacing: DS.Spacing.md) {
                 ThemeArtworkBadge(
                     style: store.themeStyle,
                     courageImageName: "CourageCash",
                     modernSystemImage: "building.columns.fill",
-                    size: 60,
-                    cornerRadius: 16,
-                    showBorder: true
+                    size: 48,
+                    cornerRadius: DS.Radius.md
                 )
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Text(store.currentUser.map { "\($0.effectiveName) 的總淨資產" } ?? "個人總淨資產")
                             .font(.caption)
-                            .foregroundColor(.white.opacity(0.75))
+                            .foregroundColor(.secondary)
                         Button {
                             toggleAssetsVisibility()
                         } label: {
                             Image(systemName: store.isAssetsRevealed ? "eye.fill" : "eye.slash.fill")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.white.opacity(0.8))
-                                .padding(4)
-                                .background(Color.white.opacity(0.08))
-                                .clipShape(Circle())
+                                .font(.caption)
+                                .foregroundColor(.secondary)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(TactileButtonStyle())
                     }
                     Text(store.isAssetsRevealed ? Formatters.twd(store.netWorth) : "NT$ ••••••")
-                        .font(.system(size: 28, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
+                        .font(.system(size: 30, weight: .bold).monospacedDigit())
+                        .foregroundColor(.primary)
                         .minimumScaleFactor(0.7)
                         .lineLimit(1)
-                    Text(store.isAssetsRevealed ? "\(store.lastSyncedText) · 點眼睛或長按隱藏" : "點眼睛或長按卡片顯示資產")
-                        .font(.caption2)
-                        .foregroundColor(.white.opacity(0.55))
+                    Text(store.isAssetsRevealed ? store.lastSyncedText : "點擊眼睛或長按顯示")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundColor(.secondary)
                 }
                 Spacer(minLength: 0)
             }
 
-            Divider().background(Color.white.opacity(0.15))
+            Divider()
 
-            HStack(spacing: 12) {
-                metricPill(
+            HStack(spacing: 0) {
+                metricColumn(
                     title: "活存與現金",
                     value: store.isAssetsRevealed ? Formatters.compactTWD(store.liquidCashBalance) : "•••••",
-                    color: store.palette.secondaryAccent
+                    color: .primary
                 )
-                metricPill(
+                Divider().frame(height: 36)
+                metricColumn(
                     title: "台美股市值",
                     value: store.isAssetsRevealed ? Formatters.twd(store.stockPortfolio.total_market_value_twd) : "•••••",
-                    color: .cyan,
+                    color: .primary,
                     subtitle: store.stockPortfolio.holdings.isEmpty
                         ? nil
                         : (store.isAssetsRevealed
-                            ? "損益 \(Formatters.twd(store.stockPortfolio.total_unrealized_pnl_twd, showSign: true))"
-                            : "損益 ••••"),
+                            ? Formatters.twd(store.stockPortfolio.total_unrealized_pnl_twd, showSign: true)
+                            : "••••"),
                     subtitleColor: !store.isAssetsRevealed
                         ? .secondary
                         : (store.stockPortfolio.total_unrealized_pnl_twd >= 0
-                            ? Color(red: 0.96, green: 0.40, blue: 0.52)
-                            : Color(red: 0.20, green: 0.83, blue: 0.60))
+                            ? Color(.systemRed)
+                            : Color(.systemGreen))
                 )
-                metricPill(title: "待核對帳單", value: "\(store.pendingBillsCount) 張", color: store.pendingBillsCount > 0 ? Color.orange : .green)
+                .padding(.leading, DS.Spacing.md)
+                Divider().frame(height: 36)
+                metricColumn(
+                    title: "待核對帳單",
+                    value: "\(store.pendingBillsCount) 張",
+                    color: store.pendingBillsCount > 0 ? Color(.systemOrange) : .primary
+                )
+                .padding(.leading, DS.Spacing.md)
             }
         }
-        .padding(18)
+        .padding(DS.Spacing.lg)
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.35) {
             toggleAssetsVisibility()
         }
         .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            store.palette.cardBackground,
-                            store.palette.accent.opacity(0.22)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .stroke(store.palette.cardBorder, lineWidth: 1)
-                )
+            RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
+                .fill(store.palette.cardBackground)
         )
     }
 
-    private func metricPill(
+    private func metricColumn(
         title: String,
         value: String,
         color: Color,
         subtitle: String? = nil,
         subtitleColor: Color = .secondary
     ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(title)
                 .font(.caption2)
-                .foregroundColor(.white.opacity(0.65))
+                .foregroundColor(.secondary)
             Text(value)
-                .font(.subheadline.weight(.bold))
+                .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundColor(color)
                 .lineLimit(1)
-                .minimumScaleFactor(0.65)
+                .minimumScaleFactor(0.7)
             if let subtitle {
                 Text(subtitle)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.caption2.weight(.medium).monospacedDigit())
                     .foregroundColor(subtitleColor)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.65)
+                    .minimumScaleFactor(0.7)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(Color.black.opacity(0.22))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var quickActionsRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: DS.Spacing.sm) {
             quickActionButton(
                 title: "手動記帳",
-                subtitle: "極速收支轉帳",
+                subtitle: "收支轉帳",
                 icon: "plus.circle.fill",
-                tint: store.palette.accent,
                 action: onAddTransaction
             )
             quickActionButton(
                 title: "AI 掃單據",
-                subtitle: "發票/帳單辨識",
+                subtitle: "收據／帳單",
                 icon: "doc.viewfinder.fill",
-                tint: .purple,
                 action: onOpenAIScanner
             )
             quickActionButton(
                 title: "抓電子帳單",
-                subtitle: "IMAP 信箱核對",
-                icon: "envelope.badge.fill",
-                tint: .teal
+                subtitle: "信箱核對",
+                icon: "envelope.badge.fill"
             ) {
                 Task { await store.syncGmailBills() }
             }
         }
     }
 
-    private func quickActionButton(title: String, subtitle: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {
+    private func quickActionButton(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 Image(systemName: icon)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundColor(tint)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(store.palette.accent)
                 Text(title)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundColor(.white)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(.primary)
                 Text(subtitle)
                     .font(.caption2)
                     .foregroundColor(.secondary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
+            .padding(DS.Spacing.md)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
                     .fill(store.palette.cardBackground)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(store.palette.cardBorder, lineWidth: 1)
-                    )
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle(haptic: true))
     }
 
     private var currentMonthSummaryCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: DS.Spacing.md) {
             HStack {
-                Label("本月收支概況 (\(store.currentMonthKey))", systemImage: "calendar")
+                Text("本月收支概況 (\(store.currentMonthKey))")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(.primary)
                 Spacer()
                 Button {
                     onSwitchTab(.trends)
                 } label: {
-                    Text("趨勢圖表 ›")
-                        .font(.caption.weight(.semibold))
+                    Text("趨勢圖表")
+                        .font(.caption.weight(.medium))
                         .foregroundColor(store.palette.accent)
                 }
             }
 
-            HStack(spacing: 12) {
+            HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("本月支出")
                         .font(.caption)
                         .foregroundColor(.secondary)
                     Text(Formatters.twd(store.currentMonthExpense))
-                        .font(.headline.weight(.bold))
+                        .font(.headline.weight(.semibold).monospacedDigit())
                         .foregroundColor(AppConstants.TransactionType.expense.tintColor)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+                Divider().frame(height: 32)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("本月收入")
                         .font(.caption)
                         .foregroundColor(.secondary)
                     Text(Formatters.twd(store.currentMonthIncome))
-                        .font(.headline.weight(.bold))
+                        .font(.headline.weight(.semibold).monospacedDigit())
                         .foregroundColor(AppConstants.TransactionType.income.tintColor)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, DS.Spacing.md)
+
+                Divider().frame(height: 32)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("本月結餘")
                         .font(.caption)
                         .foregroundColor(.secondary)
                     Text(Formatters.twd(store.currentMonthNet, showSign: true))
-                        .font(.headline.weight(.bold))
-                        .foregroundColor(store.currentMonthNet >= 0 ? store.palette.secondaryAccent : .orange)
+                        .font(.headline.weight(.semibold).monospacedDigit())
+                        .foregroundColor(store.currentMonthNet >= 0 ? .primary : Color(.systemOrange))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, DS.Spacing.md)
             }
         }
-        .padding(16)
+        .padding(DS.Spacing.lg)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
                 .fill(store.palette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(store.palette.cardBorder, lineWidth: 1)
-                )
         )
     }
 
     private var offlineQueueCard: some View {
         HStack(spacing: 10) {
-            Image(systemName: "icloud.and.arrow.up.fill")
+            Image(systemName: "icloud.and.arrow.up")
                 .foregroundColor(.orange)
             Text("本機尚有 \(store.pendingOfflineTransactions.count) 筆離線記帳待同步")
-                .font(.caption.weight(.medium))
+                .font(.caption.weight(.medium).monospacedDigit())
             Spacer()
             Button("立即上傳") {
                 Task { await store.refreshAll(silent: false) }
             }
-            .font(.caption.weight(.bold))
+            .font(.caption.weight(.semibold))
             .foregroundColor(store.palette.accent)
         }
-        .padding(12)
-        .background(Color.orange.opacity(0.15))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(DS.Spacing.md)
+        .background(store.palette.cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
     }
 
     private var accountsSnapshotCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: DS.Spacing.md) {
             HStack {
-                Label("主要資金帳戶", systemImage: "building.columns.fill")
+                Text("主要資金帳戶")
                     .font(.subheadline.weight(.semibold))
                 Button {
                     toggleAssetsVisibility()
                 } label: {
                     Image(systemName: store.isAssetsRevealed ? "eye.fill" : "eye.slash.fill")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundColor(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactileButtonStyle())
                 Spacer()
                 Button {
                     onSwitchTab(.assets)
                 } label: {
-                    Text("全部 (\(store.accounts.count)) ›")
-                        .font(.caption.weight(.semibold))
+                    Text("全部 (\(store.accounts.count))")
+                        .font(.caption.weight(.medium))
                         .foregroundColor(store.palette.accent)
                 }
             }
@@ -512,15 +479,15 @@ struct DashboardView: View {
                 Text("尚無帳戶資料，點選右上角同步或前往「資產帳單」新增")
                     .font(.caption)
                     .foregroundColor(.secondary)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 6)
             } else {
                 ForEach(store.accounts.prefix(4)) { acc in
-                    HStack(spacing: 12) {
+                    HStack(spacing: DS.Spacing.md) {
                         Image(systemName: acc.typeEnum.iconName)
                             .foregroundColor(store.palette.accent)
                             .frame(width: 32, height: 32)
-                            .background(store.palette.accent.opacity(0.14))
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(store.palette.elevatedSurface)
+                            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(acc.name)
                                 .font(.subheadline.weight(.medium))
@@ -530,44 +497,38 @@ struct DashboardView: View {
                         }
                         Spacer()
                         Text(store.isAssetsRevealed ? Formatters.currency(acc.balance, code: acc.currency) : maskedBalance(currency: acc.currency))
-                            .font(.subheadline.weight(.bold))
-                            .foregroundColor(store.isAssetsRevealed ? (acc.balance >= 0 ? .white : .red) : .secondary)
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundColor(store.isAssetsRevealed ? (acc.balance >= 0 ? .primary : Color(.systemRed)) : .secondary)
                     }
                     .padding(.vertical, 4)
-                }
-                if !store.isAssetsRevealed {
-                    Text("點眼睛或長按可顯示／隱藏帳戶餘額")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
+                    if acc.id != store.accounts.prefix(4).last?.id {
+                        Divider()
+                    }
                 }
             }
         }
-        .padding(16)
+        .padding(DS.Spacing.lg)
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.35) {
             toggleAssetsVisibility()
         }
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
                 .fill(store.palette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(store.palette.cardBorder, lineWidth: 1)
-                )
         )
     }
 
     private var recentTransactionsCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: DS.Spacing.md) {
             HStack {
-                Label("最新收支紀錄", systemImage: "clock.arrow.circlepath")
+                Text("最新消費記錄")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 Button {
                     onSwitchTab(.transactions)
                 } label: {
-                    Text("查看全部 (\(store.transactions.count)) ›")
-                        .font(.caption.weight(.semibold))
+                    Text("查看全部 (\(store.transactions.count))")
+                        .font(.caption.weight(.medium))
                         .foregroundColor(store.palette.accent)
                 }
             }
@@ -578,8 +539,8 @@ struct DashboardView: View {
                         style: store.themeStyle,
                         courageImageName: "CourageEmptyTx",
                         modernSystemImage: "tray",
-                        size: 84,
-                        cornerRadius: 18
+                        size: 64,
+                        cornerRadius: DS.Radius.md
                     )
                     Text(store.palette.emptyTransactionsText)
                         .font(.caption)
@@ -596,19 +557,15 @@ struct DashboardView: View {
                     }
                     .buttonStyle(.plain)
                     if tx.id != store.transactions.prefix(6).last?.id {
-                        Divider().background(Color.white.opacity(0.08))
+                        Divider()
                     }
                 }
             }
         }
-        .padding(16)
+        .padding(DS.Spacing.lg)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
                 .fill(store.palette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(store.palette.cardBorder, lineWidth: 1)
-                )
         )
     }
 }
@@ -618,20 +575,20 @@ struct TransactionRowView: View {
     let accountName: String
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: DS.Spacing.md) {
             ZStack {
-                Circle()
-                    .fill(tx.typeEnum.tintColor.opacity(0.16))
-                    .frame(width: 40, height: 40)
+                RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+                    .fill(Color(.tertiarySystemGroupedBackground))
+                    .frame(width: 36, height: 36)
                 Image(systemName: AppConstants.categoryIcon(for: tx.category))
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(tx.typeEnum.tintColor)
             }
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(tx.merchantDisplayTitle)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(.white)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundColor(.primary)
                     .lineLimit(1)
                 if let subtitle = tx.itemsSummarySubtitle {
                     Text(subtitle)
@@ -639,42 +596,33 @@ struct TransactionRowView: View {
                         .foregroundColor(.secondary)
                         .lineLimit(1)
                 }
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     Text(tx.category)
-                        .font(.caption2.weight(.medium))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.white.opacity(0.08))
-                        .clipShape(Capsule())
+                    if accountName != "日常支出總帳" {
+                        Text("·")
+                        Text(accountName)
+                    }
                     if let invNum = tx.invoice_number, !invNum.isEmpty {
+                        Text("·")
                         let itemCount = tx.parsedInvoiceItems.count
                         let isBackfill = tx.isBackfillTransaction
-                        let labelPrefix = isBackfill ? "載具補記" : "發票明細"
-                        Text(itemCount > 0 ? "\(labelPrefix) · \(itemCount)項" : labelPrefix)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background((isBackfill ? Color.orange : Color.green).opacity(0.18))
-                            .foregroundColor(isBackfill ? .orange : .green)
-                            .clipShape(Capsule())
-                    }
-                    if accountName != "日常支出總帳" {
-                        Text(accountName)
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
+                        Text(itemCount > 0 ? "\(isBackfill ? "載具補記" : "發票")(\(itemCount))" : (isBackfill ? "載具補記" : "發票"))
+                            .foregroundColor(isBackfill ? Color(.systemOrange) : Color(.systemGreen))
                     }
                 }
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
             }
 
             Spacer(minLength: 8)
 
-            VStack(alignment: .trailing, spacing: 3) {
+            VStack(alignment: .trailing, spacing: 2) {
                 Text(signedAmountText)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundColor(tx.typeEnum.tintColor)
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundColor(tx.typeEnum == .expense ? .primary : tx.typeEnum.tintColor)
                 Text(tx.displayDateTimeText)
-                    .font(.caption2)
+                    .font(.caption2.monospacedDigit())
                     .foregroundColor(.secondary)
             }
         }

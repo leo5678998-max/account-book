@@ -23,22 +23,21 @@ struct AuthGateView: View {
                         style: store.themeStyle,
                         courageImageName: "CourageCash",
                         modernSystemImage: "wallet.pass.fill",
-                        size: 96,
-                        cornerRadius: 26,
+                        size: 76,
+                        cornerRadius: DS.Radius.xl,
                         showBorder: true
                     )
-                    .shadow(color: store.palette.accent.opacity(0.4), radius: 14, x: 0, y: 6)
 
                     VStack(spacing: 8) {
                         Text(store.palette.appTitle)
-                            .font(.system(size: 30, weight: .bold, design: .rounded))
+                            .font(.title.weight(.bold))
                         Text("請使用 Google 帳號 (Gmail) 登入或自動建立您的專屬獨立雲端帳本")
                             .font(.subheadline)
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
                     }
 
-                    VStack(spacing: 14) {
+                    VStack(spacing: 12) {
                         // 1. Gmail (Google 帳號) 登入
                         Button {
                             localErrorText = nil
@@ -48,71 +47,65 @@ struct AuthGateView: View {
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "envelope.badge.person.crop.fill")
-                                    .font(.system(size: 20, weight: .bold))
+                                    .font(.system(size: 18, weight: .semibold))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(store.isSigningInWithGoogle ? "正在開啟 Google 授權..." : "使用 Google 帳號登入 (Gmail)")
-                                        .font(.headline.weight(.bold))
+                                        .font(.subheadline.weight(.semibold))
                                     Text("永久保存帳本並支援多裝置即時同步")
                                         .font(.caption2)
-                                        .foregroundColor(.black.opacity(0.65))
+                                        .opacity(0.8)
                                 }
                                 Spacer(minLength: 0)
                                 Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.bold))
+                                    .font(.caption.weight(.semibold))
                             }
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 15)
+                            .padding(16)
                             .frame(maxWidth: .infinity)
-                            .background(Color.white)
-                            .foregroundColor(.black)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .background(store.palette.accent)
+                            .foregroundColor(.white)
+                            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
                         }
+                        .buttonStyle(TactileButtonStyle(haptic: true))
                         .disabled(isBusy)
 
                         // 2. [相容保留] Guest 訪客體驗登入 (僅於後端明確開啟 allow_guest_login 時顯示)
                         if store.authConfig?.allow_guest_login == true {
                             HStack {
-                                Rectangle().fill(Color.white.opacity(0.14)).frame(height: 1)
+                                Rectangle().fill(store.palette.hairline.opacity(0.5)).frame(height: 0.5)
                                 Text("或")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
-                                Rectangle().fill(Color.white.opacity(0.14)).frame(height: 1)
+                                Rectangle().fill(store.palette.hairline.opacity(0.5)).frame(height: 0.5)
                             }
-                            .padding(.vertical, 2)
+                            .padding(.vertical, 4)
 
                             Button {
                                 enterAsGuest()
                             } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: "person.fill.questionmark")
-                                        .font(.system(size: 20, weight: .bold))
-                                        .foregroundColor(store.palette.secondaryAccent)
+                                        .font(.system(size: 18, weight: .semibold))
+                                        .foregroundColor(store.palette.accent)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(store.isSigningInAsGuest ? "正在建立專屬訪客帳本..." : "以 Guest 訪客身分開始")
-                                            .font(.headline.weight(.bold))
-                                            .foregroundColor(.white)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundColor(.primary)
                                         Text("獨立隔離雲端帳本，免登入立即用；日後可一鍵綁定 Gmail 轉正")
                                             .font(.caption2)
-                                            .foregroundColor(.white.opacity(0.72))
+                                            .foregroundColor(.secondary)
                                             .multilineTextAlignment(.leading)
                                     }
                                     Spacer(minLength: 0)
                                     Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.bold))
+                                        .font(.caption.weight(.semibold))
                                         .foregroundColor(.secondary)
                                 }
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 15)
+                                .padding(16)
                                 .frame(maxWidth: .infinity)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .fill(store.palette.cardBackground)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                                .stroke(store.palette.accent.opacity(0.65), lineWidth: 1.5)
-                                        )
-                                )
+                                .background(store.palette.cardBackground)
+                                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
                             }
+                            .buttonStyle(TactileButtonStyle(haptic: true))
                             .disabled(isBusy)
                         }
 
@@ -155,13 +148,13 @@ struct AuthGateView: View {
                                         .padding(.vertical, 12)
                                         .background(store.palette.accent)
                                         .foregroundColor(.white)
-                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
                                 }
                                 .disabled(isBusy || usernameInput.isEmpty || passwordInput.isEmpty)
                             }
                             .padding(16)
                             .background(store.palette.cardBackground)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
                         }
 
                         if let err = localErrorText ?? store.bannerMessage {

@@ -58,9 +58,9 @@ struct DuplicateMergeSheet: View {
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
-        .padding(32)
+        .padding(DS.Spacing.xl)
         .background(store.palette.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
     }
 
     private func pairCard(_ pair: SuspectedDuplicatePairItem) -> some View {
@@ -86,7 +86,7 @@ struct DuplicateMergeSheet: View {
                 snapshot: pair.remove_tx
             )
 
-            HStack(spacing: 10) {
+            HStack(spacing: DS.Spacing.sm) {
                 Button {
                     processingPairId = pair.id
                     Task {
@@ -95,13 +95,14 @@ struct DuplicateMergeSheet: View {
                     }
                 } label: {
                     Text("非同一筆（忽略）")
-                        .font(.caption.weight(.semibold))
+                        .font(.caption.weight(.medium))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
-                        .background(Color.white.opacity(0.08))
+                        .background(store.palette.elevatedSurface)
                         .foregroundColor(.secondary)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
                 }
+                .buttonStyle(TactileButtonStyle(haptic: true))
                 .disabled(isBusy)
 
                 Button {
@@ -118,55 +119,50 @@ struct DuplicateMergeSheet: View {
                             .padding(.vertical, 10)
                     } else {
                         Text("確認合併並回補餘額")
-                            .font(.caption.weight(.bold))
+                            .font(.caption.weight(.semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
                     }
                 }
                 .background(store.palette.accent)
                 .foregroundColor(.white)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
+                .buttonStyle(TactileButtonStyle(haptic: true))
                 .disabled(isBusy)
             }
         }
-        .padding(14)
+        .padding(DS.Spacing.lg)
         .background(store.palette.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
     }
 
     private func txCompareRow(badge: String, badgeColor: Color, snapshot: SuspectedDuplicateTxSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(badge)
-                    .font(.caption2.weight(.bold))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(badgeColor.opacity(0.18))
-                    .foregroundColor(badgeColor)
-                    .clipShape(Capsule())
-                Text(snapshot.account_name)
                     .font(.caption2.weight(.semibold))
+                    .foregroundColor(badgeColor)
+                Text("· \(snapshot.account_name)")
+                    .font(.caption2)
                     .foregroundColor(.secondary)
                 Spacer()
                 Text(Formatters.twd(snapshot.amount))
-                    .font(.caption.weight(.bold))
+                    .font(.caption.weight(.semibold).monospacedDigit())
             }
             Text(snapshot.description)
                 .font(.subheadline.weight(.medium))
                 .lineLimit(2)
             HStack(spacing: 8) {
                 Text(snapshot.date)
-                    .font(.caption2)
+                    .font(.caption2.monospacedDigit())
                     .foregroundColor(.secondary)
                 if let inv = snapshot.invoice_number, !inv.isEmpty {
                     Text("發票 \(inv)")
                         .font(.caption2.monospaced())
-                        .foregroundColor(.green)
+                        .foregroundColor(Color(.systemGreen))
                 }
             }
         }
-        .padding(10)
-        .background(Color.white.opacity(0.04))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.vertical, 6)
     }
 }

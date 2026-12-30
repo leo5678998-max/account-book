@@ -137,8 +137,8 @@ struct AssetsAndBillsView: View {
                             .font(.caption)
                             .foregroundColor(.secondary)
                         Text(Formatters.twd(store.liquidCashBalance))
-                            .font(.title2.weight(.bold))
-                            .foregroundColor(store.palette.secondaryAccent)
+                            .font(.title2.weight(.bold).monospacedDigit())
+                            .foregroundColor(.primary)
                     }
                     Spacer()
                     Button {
@@ -157,26 +157,22 @@ struct AssetsAndBillsView: View {
                     Button {
                         accountSheetMode = .edit(acc)
                     } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: DS.Spacing.md) {
                             Image(systemName: acc.typeEnum.iconName)
-                                .font(.system(size: 18))
+                                .font(.system(size: 16, weight: .semibold))
                                 .foregroundColor(store.palette.accent)
-                                .frame(width: 38, height: 38)
-                                .background(store.palette.accent.opacity(0.15))
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            VStack(alignment: .leading, spacing: 3) {
+                                .frame(width: 34, height: 34)
+                                .background(store.palette.elevatedSurface)
+                                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     Text(acc.name)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundColor(.white)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundColor(.primary)
                                     if acc.is_dbs_default_debit == true {
                                         Text("預設扣款")
-                                            .font(.system(size: 10, weight: .bold))
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(store.palette.accent.opacity(0.25))
+                                            .font(.caption2.weight(.medium))
                                             .foregroundColor(store.palette.accent)
-                                            .clipShape(Capsule())
                                     }
                                 }
                                 Text("\(acc.typeEnum.title) · \(acc.currency)")
@@ -185,8 +181,8 @@ struct AssetsAndBillsView: View {
                             }
                             Spacer()
                             Text(Formatters.currency(acc.balance, code: acc.currency))
-                                .font(.subheadline.weight(.bold))
-                                .foregroundColor(acc.balance >= 0 ? .white : .red)
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .foregroundColor(acc.balance >= 0 ? .primary : Color(.systemRed))
                         }
                         .padding(.vertical, 4)
                     }
@@ -321,7 +317,7 @@ struct AssetsAndBillsView: View {
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                             Text(Formatters.twd(store.stockPortfolio.total_market_value_twd))
-                                .font(.title2.weight(.bold))
+                                .font(.title2.weight(.bold).monospacedDigit())
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 6) {
@@ -357,15 +353,15 @@ struct AssetsAndBillsView: View {
                         let pnl = store.stockPortfolio.total_unrealized_pnl_twd
                         VStack(alignment: .leading, spacing: 3) {
                             Text("投入成本：\(Formatters.twd(store.stockPortfolio.total_cost_twd))")
-                                .font(.caption2)
+                                .font(.caption2.monospacedDigit())
                                 .foregroundColor(.secondary)
                             Text("未實現損益：\(Formatters.twd(pnl, showSign: true)) (\(String(format: "%+.2f%%", store.stockPortfolio.total_return_rate)))")
-                                .font(.caption.weight(.semibold))
-                                .foregroundColor(pnl >= 0 ? Color(red: 0.96, green: 0.40, blue: 0.52) : Color(red: 0.20, green: 0.83, blue: 0.60))
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundColor(pnl >= 0 ? Color(.systemRed) : Color(.systemGreen))
                         }
                         Spacer()
-                        Text("USD/TWD: \(String(format: "%.2f", store.stockPortfolio.usd_to_twd_rate))")
-                            .font(.caption2)
+                        Text("USD/TWD \(String(format: "%.2f", store.stockPortfolio.usd_to_twd_rate))")
+                            .font(.caption2.monospacedDigit())
                             .foregroundColor(.secondary)
                     }
                 }
@@ -395,20 +391,22 @@ struct AssetsAndBillsView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text("\(st.symbol) \(st.name ?? "")")
-                                        .font(.subheadline.weight(.bold))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundColor(.primary)
                                     let currentPrice = st.current_price ?? st.cost_price
                                     Text("\(String(format: "%.2f", st.shares)) 股 · 均價 \(String(format: "%.2f", st.cost_price)) · 現價 \(String(format: "%.2f", currentPrice))")
-                                        .font(.caption2)
+                                        .font(.caption2.monospacedDigit())
                                         .foregroundColor(.secondary)
                                 }
                                 Spacer()
                                 VStack(alignment: .trailing, spacing: 3) {
                                     Text(Formatters.twd(st.market_value_twd ?? 0))
-                                        .font(.subheadline.weight(.bold))
+                                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                                        .foregroundColor(.primary)
                                     let pnl = st.unrealized_pnl_twd ?? 0
                                     Text("\(Formatters.twd(pnl, showSign: true)) (\(String(format: "%+.1f%%", st.return_rate ?? 0)))")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundColor(pnl >= 0 ? Color(red: 0.96, green: 0.40, blue: 0.52) : Color(red: 0.20, green: 0.83, blue: 0.60))
+                                        .font(.caption2.weight(.medium).monospacedDigit())
+                                        .foregroundColor(pnl >= 0 ? Color(.systemRed) : Color(.systemGreen))
                                 }
                             }
                         }

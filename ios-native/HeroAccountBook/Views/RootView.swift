@@ -116,27 +116,27 @@ struct RootView: View {
             if let msg = store.bannerMessage {
                 HStack(spacing: 10) {
                     Image(systemName: store.bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                        .foregroundColor(store.bannerIsError ? .yellow : store.palette.secondaryAccent)
+                        .foregroundColor(store.bannerIsError ? .orange : store.palette.accent)
                     Text(msg)
                         .font(.subheadline.weight(.medium))
-                        .foregroundColor(.white)
+                        .foregroundColor(.primary)
                         .lineLimit(2)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.black.opacity(0.88))
+                    RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+                        .fill(store.palette.elevatedSurface)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(store.bannerIsError ? Color.orange.opacity(0.6) : store.palette.accent.opacity(0.5), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+                                .stroke(store.palette.hairline.opacity(0.6), lineWidth: 0.5)
                         )
                 )
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .transition(.move(edge: .top).combined(with: .opacity))
-                .animation(.spring(response: 0.35, dampingFraction: 0.8), value: store.bannerMessage)
+                .animation(.spring(response: 0.3, dampingFraction: 0.82), value: store.bannerMessage)
             }
         }
         .sheet(item: $transactionSheetMode) { mode in
@@ -177,7 +177,7 @@ struct RootView: View {
     private var customBottomTabBar: some View {
         VStack(spacing: 0) {
             Rectangle()
-                .fill(store.palette.cardBorder)
+                .fill(store.palette.hairline.opacity(0.55))
                 .frame(height: 0.5)
 
             HStack(spacing: 0) {
@@ -189,19 +189,13 @@ struct RootView: View {
                     transactionSheetMode = .add
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 22, weight: .bold))
+                        .font(.system(size: 20, weight: .semibold))
                         .foregroundColor(.white)
-                        .frame(width: 48, height: 48)
-                        .background(
-                            LinearGradient(
-                                colors: [store.palette.accent, store.palette.accent.opacity(0.8)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+                        .frame(width: 44, height: 44)
+                        .background(store.palette.accent)
                         .clipShape(Circle())
-                        .shadow(color: store.palette.accent.opacity(0.45), radius: 8, x: 0, y: 4)
                 }
+                .buttonStyle(TactileButtonStyle(scale: 0.94))
                 .frame(width: 64)
                 .accessibilityLabel("記一筆")
                 .contextMenu {

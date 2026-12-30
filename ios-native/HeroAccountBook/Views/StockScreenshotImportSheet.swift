@@ -122,28 +122,29 @@ struct StockScreenshotImportSheet: View {
                     showFileImporter = true
                 } label: {
                     Label("選取圖片檔", systemImage: "folder.fill")
-                        .font(.subheadline.weight(.bold))
+                        .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
-                        .background(Color.purple)
-                        .foregroundColor(.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(store.palette.elevatedSurface)
+                        .foregroundColor(.primary)
+                        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
                 }
+                .buttonStyle(TactileButtonStyle(haptic: true))
             }
         }
-        .padding(16)
+        .padding(DS.Spacing.lg)
         .background(store.palette.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
     }
 
     private var headerBanner: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: DS.Spacing.md) {
             ThemeArtworkBadge(
                 style: store.themeStyle,
                 courageImageName: "CourageScan",
                 modernSystemImage: "chart.line.uptrend.xyaxis",
-                size: 60,
-                cornerRadius: 16
+                size: 52,
+                cornerRadius: DS.Radius.md
             )
             VStack(alignment: .leading, spacing: 4) {
                 Text("證券未實現損益自動辨識")
@@ -154,25 +155,22 @@ struct StockScreenshotImportSheet: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(16)
+        .padding(DS.Spacing.lg)
         .background(store.palette.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
     }
 
     private var previewSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: DS.Spacing.md) {
             HStack {
-                Label("辨識結果：\(parsedItems.count) 檔持股", systemImage: "sparkles")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundColor(store.palette.secondaryAccent)
+                Text("辨識結果 · \(parsedItems.count) 檔")
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundColor(.primary)
                 Spacer()
                 if let broker = brokerName, !broker.isEmpty {
                     Text(broker)
-                        .font(.caption.weight(.bold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.white.opacity(0.1))
-                        .clipShape(Capsule())
+                        .font(.caption.weight(.medium))
+                        .foregroundColor(.secondary)
                 }
             }
 
@@ -183,19 +181,20 @@ struct StockScreenshotImportSheet: View {
             }
 
             ForEach($parsedItems) { $item in
+                Divider()
                 holdingEditCard(item: $item)
             }
 
+            Divider()
+
             VStack(alignment: .leading, spacing: 6) {
                 Toggle("同步清理未出現在截圖的舊持股", isOn: $replaceMissing)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.subheadline.weight(.medium))
                 Text("預設關閉，以免覆蓋其他券商帳戶持股；若此截圖包含您全部庫存且想一併清掉已賣出標的，請開啟。")
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }
-            .padding(12)
-            .background(Color.white.opacity(0.04))
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.vertical, 4)
 
             Button {
                 Task { await applyUpdates() }
@@ -205,25 +204,26 @@ struct StockScreenshotImportSheet: View {
                         ProgressView()
                             .tint(.white)
                         Text("套用更新中...")
-                            .font(.headline)
+                            .font(.subheadline.weight(.semibold))
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
+                    .padding(.vertical, 12)
                 } else {
                     Text("確認套用更新（共 \(parsedItems.count) 檔）")
-                        .font(.headline)
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
+                        .padding(.vertical, 12)
                 }
             }
             .background(store.palette.accent)
             .foregroundColor(.white)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
+            .buttonStyle(TactileButtonStyle(haptic: true))
             .disabled(isApplying || parsedItems.isEmpty)
         }
-        .padding(16)
+        .padding(DS.Spacing.lg)
         .background(store.palette.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
     }
 
     private func holdingEditCard(item: Binding<ParsedStockHoldingItem>) -> some View {
@@ -233,16 +233,12 @@ struct StockScreenshotImportSheet: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(isUpdate ? "更新既有持股" : "新增持股")
-                    .font(.caption2.weight(.bold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background((isUpdate ? Color.blue : Color.green).opacity(0.2))
-                    .foregroundColor(isUpdate ? .blue : .green)
-                    .clipShape(Capsule())
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(isUpdate ? store.palette.accent : Color(.systemGreen))
 
                 if isUpdate, let oldShares = val.existing_shares, let oldCost = val.existing_cost_price {
-                    Text("原 \(String(format: "%.0f", oldShares)) 股 @ \(String(format: "%.2f", oldCost))")
-                        .font(.caption2)
+                    Text("· 原 \(String(format: "%.0f", oldShares)) 股 @ \(String(format: "%.2f", oldCost))")
+                        .font(.caption2.monospacedDigit())
                         .foregroundColor(.secondary)
                 }
 
@@ -307,9 +303,7 @@ struct StockScreenshotImportSheet: View {
                 }
             }
         }
-        .padding(12)
-        .background(Color.white.opacity(0.05))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.vertical, 4)
     }
 
     private func runParse(data: Data, fileName: String, mimeType: String) async {

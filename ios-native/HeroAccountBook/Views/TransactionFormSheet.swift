@@ -115,7 +115,7 @@ struct TransactionFormSheet: View {
                         TextField("輸入金額", text: $amountText)
                             .keyboardType(.decimalPad)
                             .focused($focusedField, equals: .amount)
-                            .font(.system(size: 24, weight: .bold, design: .rounded))
+                            .font(.system(size: 26, weight: .semibold).monospacedDigit())
                             .multilineTextAlignment(.trailing)
                     }
                 }
@@ -330,11 +330,11 @@ struct TransactionFormSheet: View {
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)
-                                .background(isSelected ? store.palette.accent : Color.white.opacity(0.06))
+                                .background(isSelected ? store.palette.accent : store.palette.elevatedSurface)
                                 .foregroundColor(isSelected ? .white : .secondary)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(TactileButtonStyle())
                         }
                         if rows[rIdx].count < 4 {
                             ForEach(0..<(4 - rows[rIdx].count), id: \.self) { _ in

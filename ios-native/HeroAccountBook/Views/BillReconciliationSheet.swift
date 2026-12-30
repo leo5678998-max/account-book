@@ -206,35 +206,38 @@ struct BillReconciliationSheet: View {
                 }
             }
 
-            HStack(spacing: 10) {
-                statPill(title: "帳單應繳總額", value: Formatters.twd(ov.bill_total_amount), color: .white)
+            Divider()
+
+            HStack(spacing: 0) {
+                statPill(title: "帳單應繳總額", value: Formatters.twd(ov.bill_total_amount), color: .primary)
+                Divider().frame(height: 32)
                 statPill(title: "已核對金額", value: Formatters.twd(liveCheckedAmount), color: store.palette.accent)
+                    .padding(.leading, DS.Spacing.md)
+                Divider().frame(height: 32)
                 statPill(
                     title: "核對差額",
                     value: Formatters.twd(liveDifference, showSign: abs(liveDifference) >= 0.5),
-                    color: isLiveBalanced ? store.palette.secondaryAccent : .orange
+                    color: isLiveBalanced ? Color(.systemGreen) : Color(.systemOrange)
                 )
+                .padding(.leading, DS.Spacing.md)
             }
 
             HStack(spacing: 8) {
                 Image(systemName: isLiveBalanced ? "checkmark.seal.fill" : "info.circle.fill")
-                    .foregroundColor(isLiveBalanced ? store.palette.secondaryAccent : .orange)
+                    .foregroundColor(isLiveBalanced ? Color(.systemGreen) : Color(.systemOrange))
                 Text(
                     isLiveBalanced
                     ? "金額完全吻合！確認明細無誤後即可點擊下方完成核對。"
                     : "尚有 \(Formatters.twd(abs(liveDifference))) 差額，請檢查下方是否有漏記消費、刷退或匯差手續費。"
                 )
-                .font(.caption)
-                .foregroundColor(isLiveBalanced ? store.palette.secondaryAccent : .orange)
+                .font(.caption.monospacedDigit())
+                .foregroundColor(isLiveBalanced ? Color(.systemGreen) : Color(.systemOrange))
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background((isLiveBalanced ? store.palette.secondaryAccent : Color.orange).opacity(0.12))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.top, 2)
         }
-        .padding(16)
+        .padding(DS.Spacing.lg)
         .background(store.palette.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
     }
 
     private func statPill(title: String, value: String, color: Color) -> some View {
@@ -243,15 +246,12 @@ struct BillReconciliationSheet: View {
                 .font(.caption2)
                 .foregroundColor(.secondary)
             Text(value)
-                .font(.subheadline.weight(.bold))
+                .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundColor(color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(Color.black.opacity(0.22))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     // MARK: - AI Statement Line-by-Line Comparison
@@ -274,9 +274,9 @@ struct BillReconciliationSheet: View {
                 statementMatchRow(item)
             }
         }
-        .padding(16)
+        .padding(DS.Spacing.lg)
         .background(store.palette.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
     }
 
     private func badgePill(text: String, color: Color) -> some View {
@@ -437,19 +437,19 @@ struct BillReconciliationSheet: View {
                             }
                             Spacer()
                             Text(tx.tx_type.uppercased() == "REFUND" ? "-\(Formatters.twd(tx.amount))" : Formatters.twd(tx.amount))
-                                .font(.subheadline.weight(.bold))
-                                .foregroundColor(tx.tx_type.uppercased() == "REFUND" ? .yellow : .white)
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .foregroundColor(tx.tx_type.uppercased() == "REFUND" ? Color(.systemOrange) : .primary)
                         }
                         .padding(.vertical, 6)
                     }
                     .buttonStyle(.plain)
-                    Divider().background(Color.white.opacity(0.06))
+                    Divider()
                 }
             }
         }
-        .padding(16)
+        .padding(DS.Spacing.lg)
         .background(store.palette.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
     }
 
     // MARK: - Bottom Verify-Only Action Bar

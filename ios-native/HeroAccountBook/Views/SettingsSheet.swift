@@ -97,23 +97,17 @@ struct SettingsSheet: View {
                 HStack(spacing: 14) {
                     ZStack {
                         Circle()
-                            .fill(
-                                LinearGradient(
-                                    colors: [store.palette.accent, store.palette.secondaryAccent],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(width: 52, height: 52)
+                            .fill(store.palette.accent)
+                            .frame(width: 48, height: 48)
                         Image(systemName: store.currentUser?.isGuestAccount == true ? "person.fill.questionmark" : "person.crop.circle.badge.checkmark")
-                            .font(.system(size: 24, weight: .bold))
+                            .font(.system(size: 22, weight: .semibold))
                             .foregroundColor(.white)
                     }
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(store.currentUser?.effectiveName ?? "個人帳本")
-                            .font(.headline.weight(.bold))
-                            .foregroundColor(.white)
+                            .font(.headline.weight(.semibold))
+                            .foregroundColor(.primary)
                         if let email = store.currentUser?.email, !email.isEmpty {
                             Text(email)
                                 .font(.caption)

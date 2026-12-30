@@ -83,7 +83,7 @@ struct TrendsAndAdvisorView: View {
 
     private var chartsScrollContent: some View {
         ScrollView {
-            VStack(spacing: 16) {
+            VStack(spacing: DS.Spacing.xl) {
                 HStack {
                     Text("統計區間")
                         .font(.subheadline.weight(.semibold))
@@ -112,8 +112,8 @@ struct TrendsAndAdvisorView: View {
                         .padding(.vertical, 40)
                 }
             }
-            .padding(16)
-            .padding(.bottom, 24)
+            .padding(DS.Spacing.lg)
+            .padding(.bottom, DS.Spacing.xl)
         }
         .refreshable {
             await store.loadTrends(months: selectedRangeMonths)
@@ -121,45 +121,44 @@ struct TrendsAndAdvisorView: View {
     }
 
     private func kpiSummaryGrid(_ summary: TrendsSummary) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 0) {
             if store.isExpenseOnlyMode {
                 kpiBox(title: "本月支出", value: Formatters.compactTWD(summary.current_month_expense), color: AppConstants.TransactionType.expense.tintColor)
-                kpiBox(title: "月均支出", value: Formatters.compactTWD(summary.avg_monthly_expense), color: store.palette.accent)
-                kpiBox(title: "較上月增減", value: String(format: "%+.1f%%", summary.expense_mom_pct), color: summary.expense_mom_pct <= 0 ? store.palette.secondaryAccent : .orange)
+                Divider().frame(height: 32)
+                kpiBox(title: "月均支出", value: Formatters.compactTWD(summary.avg_monthly_expense), color: .primary)
+                    .padding(.leading, DS.Spacing.md)
+                Divider().frame(height: 32)
+                kpiBox(title: "較上月增減", value: String(format: "%+.1f%%", summary.expense_mom_pct), color: summary.expense_mom_pct <= 0 ? Color(.systemGreen) : Color(.systemOrange))
+                    .padding(.leading, DS.Spacing.md)
             } else {
                 kpiBox(title: "月均收入", value: Formatters.compactTWD(summary.avg_monthly_income), color: AppConstants.TransactionType.income.tintColor)
+                Divider().frame(height: 32)
                 kpiBox(title: "月均支出", value: Formatters.compactTWD(summary.avg_monthly_expense), color: AppConstants.TransactionType.expense.tintColor)
-                kpiBox(title: "本月儲蓄率", value: String(format: "%.1f%%", summary.current_month_savings_rate), color: store.palette.secondaryAccent)
+                    .padding(.leading, DS.Spacing.md)
+                Divider().frame(height: 32)
+                kpiBox(title: "本月儲蓄率", value: String(format: "%.1f%%", summary.current_month_savings_rate), color: store.palette.accent)
+                    .padding(.leading, DS.Spacing.md)
             }
         }
+        .padding(DS.Spacing.lg)
+        .background(
+            RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+                .fill(store.palette.cardBackground)
+        )
     }
 
     private func kpiBox(title: String, value: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(color)
-                    .frame(width: 6, height: 6)
-                Text(title)
-                    .font(.caption2.weight(.medium))
-                    .foregroundColor(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption2.weight(.medium))
+                .foregroundColor(.secondary)
             Text(value)
-                .font(.headline.weight(.bold))
+                .font(.headline.weight(.semibold).monospacedDigit())
                 .foregroundColor(color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(store.palette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(store.palette.cardBorder, lineWidth: 1)
-                )
-        )
     }
 
     private func incomeVsExpenseChartCard(_ items: [MonthlyTrendItem]) -> some View {
@@ -197,14 +196,10 @@ struct TrendsAndAdvisorView: View {
             }
             .frame(height: 200)
         }
-        .padding(16)
+        .padding(DS.Spacing.lg)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
                 .fill(store.palette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(store.palette.cardBorder, lineWidth: 1)
-                )
         )
     }
 
@@ -220,9 +215,9 @@ struct TrendsAndAdvisorView: View {
     }
 
     private func netWorthTrajectoryCard(_ items: [MonthlyTrendItem]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: DS.Spacing.md) {
             Text("月末資產水位走向")
-                .font(.subheadline.weight(.bold))
+                .font(.subheadline.weight(.semibold))
 
             Chart(items) { item in
                 LineMark(
@@ -231,33 +226,29 @@ struct TrendsAndAdvisorView: View {
                 )
                 .interpolationMethod(.catmullRom)
                 .foregroundStyle(store.palette.accent)
-                .lineStyle(StrokeStyle(lineWidth: 3))
+                .lineStyle(StrokeStyle(lineWidth: 2.5))
 
                 PointMark(
                     x: .value("月份", item.label),
                     y: .value("存款水位", item.end_balance)
                 )
-                .foregroundStyle(store.palette.secondaryAccent)
+                .foregroundStyle(store.palette.accent)
             }
             .frame(height: 180)
         }
-        .padding(16)
+        .padding(DS.Spacing.lg)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
                 .fill(store.palette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(store.palette.cardBorder, lineWidth: 1)
-                )
         )
     }
 
     private func monthlyBreakdownCard(_ items: [MonthlyTrendItem]) -> some View {
         let latestMonthId = items.last?.month
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: DS.Spacing.md) {
             HStack {
                 Text("月份結餘明細")
-                    .font(.subheadline.weight(.bold))
+                    .font(.subheadline.weight(.semibold))
                 Spacer()
                 Text("點擊月份展開支出拆解")
                     .font(.caption2)
@@ -271,7 +262,7 @@ struct TrendsAndAdvisorView: View {
                 let statExp = item.statutory_deduction_expense ?? 0
                 let hasExtraExpense = recExp > 0 || statExp > 0
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: DS.Spacing.sm) {
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             if expandedMonths.isEmpty, let latest = latestMonthId {
@@ -287,40 +278,36 @@ struct TrendsAndAdvisorView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
                                 Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                                    .font(.caption2.weight(.bold))
+                                    .font(.caption2.weight(.semibold))
                                     .foregroundColor(.secondary)
                                     .frame(width: 12)
                                 Text(item.full_label)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundColor(.white)
+                                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                                    .foregroundColor(.primary)
                                 if hasExtraExpense {
                                     Text(statExp > 0 ? "含扣繳/預估" : "含固定預估")
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.orange.opacity(0.18))
+                                        .font(.caption2)
                                         .foregroundColor(.orange)
-                                        .clipShape(Capsule())
                                 }
                                 Spacer()
                                 Text(Formatters.twd(item.net, showSign: true))
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundColor(item.net >= 0 ? store.palette.secondaryAccent : .orange)
+                                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                                    .foregroundColor(item.net >= 0 ? Color(.systemGreen) : Color(.systemOrange))
                             }
                             HStack {
                                 let incomeText: String = {
                                     if let est = item.estimated_salary_income, est > 0 {
-                                        return "收 \(Formatters.compactTWD(item.income)) (含預估月薪 \(Formatters.compactTWD(est)))"
+                                        return "收 \(Formatters.compactTWD(item.income)) (含月薪 \(Formatters.compactTWD(est)))"
                                     }
                                     return "收 \(Formatters.compactTWD(item.income))"
                                 }()
                                 Text("\(incomeText) · 支 \(Formatters.compactTWD(item.expense))")
-                                    .font(.caption2)
+                                    .font(.caption2.monospacedDigit())
                                     .foregroundColor(.secondary)
                                 Spacer()
                                 if let top = item.top_categories.first {
-                                    Text("最大開銷：\(top.category) (\(Int(top.pct))%)")
-                                        .font(.caption2)
+                                    Text("\(top.category) \(Int(top.pct))%")
+                                        .font(.caption2.monospacedDigit())
                                         .foregroundColor(.secondary)
                                 }
                             }
@@ -332,23 +319,23 @@ struct TrendsAndAdvisorView: View {
                     if isExpanded {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Label("實際流水帳支出（已扣退款）", systemImage: "list.bullet.rectangle")
+                                Text("實際消費記錄支出（已扣退款）")
                                     .font(.caption2)
                                     .foregroundColor(.secondary)
                                 Spacer()
                                 Text(Formatters.twd(ledgerExp))
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundColor(.white)
+                                    .font(.caption2.weight(.semibold).monospacedDigit())
+                                    .foregroundColor(.primary)
                             }
 
                             if recExp > 0 {
                                 HStack {
-                                    Label("未扣固定開銷預估", systemImage: "calendar.badge.clock")
+                                    Text("未扣固定開銷預估")
                                         .font(.caption2)
                                         .foregroundColor(.orange)
                                     Spacer()
                                     Text(Formatters.twd(recExp))
-                                        .font(.caption2.weight(.semibold))
+                                        .font(.caption2.weight(.semibold).monospacedDigit())
                                         .foregroundColor(.orange)
                                 }
                                 if let recItems = item.recurring_estimated_items, !recItems.isEmpty {
@@ -359,23 +346,23 @@ struct TrendsAndAdvisorView: View {
                                                 .foregroundColor(.secondary)
                                             Spacer()
                                             Text(Formatters.twd(sub.amount))
-                                                .font(.caption2)
+                                                .font(.caption2.monospacedDigit())
                                                 .foregroundColor(.secondary)
                                         }
-                                        .padding(.leading, 14)
+                                        .padding(.leading, 12)
                                     }
                                 }
                             }
 
                             if statExp > 0 {
                                 HStack {
-                                    Label("薪資法定扣繳（勞健保／勞退／稅）", systemImage: "building.columns")
+                                    Text("薪資法定扣繳（勞健保／勞退／稅）")
                                         .font(.caption2)
-                                        .foregroundColor(.pink)
+                                        .foregroundColor(.secondary)
                                     Spacer()
                                     Text(Formatters.twd(statExp))
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundColor(.pink)
+                                        .font(.caption2.weight(.semibold).monospacedDigit())
+                                        .foregroundColor(.secondary)
                                 }
                                 if let statItems = item.statutory_deduction_items, !statItems.isEmpty {
                                     ForEach(statItems) { sub in
@@ -385,31 +372,28 @@ struct TrendsAndAdvisorView: View {
                                                 .foregroundColor(.secondary)
                                             Spacer()
                                             Text(Formatters.twd(sub.amount))
-                                                .font(.caption2)
+                                                .font(.caption2.monospacedDigit())
                                                 .foregroundColor(.secondary)
                                         }
-                                        .padding(.leading, 14)
+                                        .padding(.leading, 12)
                                     }
                                 }
                             }
                         }
-                        .padding(10)
-                        .background(Color.white.opacity(0.05))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(.leading, 18)
+                        .padding(.vertical, 4)
                     }
 
-                    Divider().background(Color.white.opacity(0.08))
+                    if item.month != items.first?.month {
+                        Divider()
+                    }
                 }
             }
         }
-        .padding(16)
+        .padding(DS.Spacing.lg)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
                 .fill(store.palette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(store.palette.cardBorder, lineWidth: 1)
-                )
         )
     }
 
@@ -558,15 +542,11 @@ struct TrendsAndAdvisorView: View {
                             sendQuestion(questionInput)
                         }
                         .font(.subheadline)
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 12)
                         .padding(.vertical, 10)
                         .background(
-                            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                .fill(store.palette.backgroundPrimary)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                        .stroke(store.palette.cardBorder, lineWidth: 1)
-                                )
+                            RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+                                .fill(store.palette.elevatedSurface)
                         )
 
                     Button {
@@ -575,22 +555,23 @@ struct TrendsAndAdvisorView: View {
                         sendQuestion(questionInput)
                     } label: {
                         Image(systemName: "arrow.up")
-                            .font(.system(size: 16, weight: .bold))
-                            .frame(width: 38, height: 38)
-                            .background(canSend ? store.palette.accent : Color.white.opacity(0.1))
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(width: 36, height: 36)
+                            .background(canSend ? store.palette.accent : store.palette.elevatedSurface)
                             .foregroundColor(canSend ? .white : .secondary)
                             .clipShape(Circle())
                     }
+                    .buttonStyle(TactileButtonStyle())
                     .disabled(!canSend)
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
             }
             .padding(.top, 8)
             .padding(.bottom, 10)
             .background(store.palette.cardBackground)
             .overlay(
                 Rectangle()
-                    .fill(store.palette.cardBorder)
+                    .fill(store.palette.hairline.opacity(0.5))
                     .frame(height: 0.5),
                 alignment: .top
             )
@@ -607,7 +588,7 @@ struct TrendsAndAdvisorView: View {
                 renderMarkdownText(msg.content)
                     .font(.subheadline)
                     .lineSpacing(4)
-                    .foregroundColor(.white)
+                    .foregroundColor(isUser ? .white : .primary)
                     .textSelection(.enabled)
 
                 if !isUser && msg.content.count > 20 {
@@ -622,31 +603,15 @@ struct TrendsAndAdvisorView: View {
                                 .font(.caption2.weight(.medium))
                                 .foregroundColor(.secondary)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(TactileButtonStyle())
                     }
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.vertical, 10)
             .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(
-                        isUser
-                            ? LinearGradient(
-                                colors: [store.palette.accent, store.palette.accent.opacity(0.82)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                            : LinearGradient(
-                                colors: [store.palette.cardBackground, store.palette.cardBackground],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(isUser ? Color.clear : store.palette.cardBorder, lineWidth: 1)
-                    )
+                RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+                    .fill(isUser ? store.palette.accent : store.palette.cardBackground)
             )
 
             if !isUser { Spacer(minLength: 28) }

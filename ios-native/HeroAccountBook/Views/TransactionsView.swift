@@ -290,8 +290,8 @@ struct TransactionsView: View {
                         style: store.themeStyle,
                         courageImageName: "CourageEmptyTx",
                         modernSystemImage: "tray",
-                        size: 112,
-                        cornerRadius: 20
+                        size: 72,
+                        cornerRadius: DS.Radius.lg
                     )
                     Text(
                         selectedMonth == "ALL"
@@ -300,25 +300,27 @@ struct TransactionsView: View {
                     )
                     .font(.subheadline.weight(.semibold))
                     .multilineTextAlignment(.center)
-                    HStack(spacing: 10) {
+                    HStack(spacing: DS.Spacing.md) {
                         if selectedMonth != "ALL" {
                             Button("查看歷史月份") {
                                 selectedMonth = "ALL"
                             }
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14)
+                            .font(.subheadline.weight(.medium))
+                            .padding(.horizontal, DS.Spacing.lg)
                             .padding(.vertical, 10)
                             .background(store.palette.cardBackground)
-                            .foregroundColor(.white)
-                            .clipShape(Capsule())
+                            .foregroundColor(.primary)
+                            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
+                            .buttonStyle(TactileButtonStyle(haptic: true))
                         }
                         Button("立即新增一筆", action: onAddTransaction)
-                            .font(.subheadline.weight(.bold))
-                            .padding(.horizontal, 18)
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, DS.Spacing.lg)
                             .padding(.vertical, 10)
                             .background(store.palette.accent)
                             .foregroundColor(.white)
-                            .clipShape(Capsule())
+                            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
+                            .buttonStyle(TactileButtonStyle(haptic: true))
                     }
                 }
                 .padding(24)
@@ -376,25 +378,21 @@ struct TransactionsView: View {
                                         .foregroundColor(group.isToday ? store.palette.accent : .secondary)
                                         .frame(width: 12)
                                     Text(group.displayTitle)
-                                        .font(.caption.weight(.bold))
-                                        .foregroundColor(group.isToday ? store.palette.accent : .white)
-                                    Text("\(group.transactions.count) 筆")
-                                        .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(store.palette.cardBackground)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundColor(group.isToday ? store.palette.accent : .primary)
+                                    Text("\(group.transactions.count)")
+                                        .font(.caption2.weight(.medium).monospacedDigit())
                                         .foregroundColor(.secondary)
-                                        .clipShape(Capsule())
                                     Spacer()
-                                    HStack(spacing: 6) {
+                                    HStack(spacing: 8) {
                                         if group.expenseTotal > 0 {
                                             Text("-\(Formatters.compactTWD(group.expenseTotal))")
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundColor(AppConstants.TransactionType.expense.tintColor)
+                                                .font(.caption.weight(.semibold).monospacedDigit())
+                                                .foregroundColor(.primary)
                                         }
                                         if group.incomeTotal > 0 {
                                             Text("+\(Formatters.compactTWD(group.incomeTotal))")
-                                                .font(.caption.weight(.semibold))
+                                                .font(.caption.weight(.semibold).monospacedDigit())
                                                 .foregroundColor(AppConstants.TransactionType.income.tintColor)
                                         }
                                     }
@@ -449,11 +447,12 @@ struct TransactionsView: View {
             Text(title)
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.vertical, 7)
                 .background(isSelected ? store.palette.accent : store.palette.cardBackground)
-                .foregroundColor(.white)
-                .clipShape(Capsule())
+                .foregroundColor(isSelected ? .white : .secondary)
+                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
         }
+        .buttonStyle(TactileButtonStyle(haptic: true))
     }
 
     private var recurringAndInstallmentsContent: some View {
@@ -576,8 +575,8 @@ struct TransactionsView: View {
     }
 
     private var monthlySummaryHeaderCard: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 8) {
+        VStack(spacing: DS.Spacing.md) {
+            HStack(spacing: DS.Spacing.sm) {
                 Menu {
                     ForEach(cachedAvailableMonths, id: \.self) { m in
                         Button {
@@ -594,26 +593,22 @@ struct TransactionsView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "calendar")
-                            .font(.caption.weight(.bold))
+                            .font(.caption.weight(.semibold))
                         Text(monthDisplayLabel(selectedMonth))
-                            .font(.caption.weight(.bold))
+                            .font(.caption.weight(.semibold).monospacedDigit())
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: 10, weight: .semibold))
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(store.palette.accent.opacity(0.22))
-                    .foregroundColor(.white)
-                    .clipShape(Capsule())
+                    .background(store.palette.elevatedSurface)
+                    .foregroundColor(store.palette.accent)
+                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
                 }
 
                 Text("\(cachedFilteredCount) 筆")
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.white.opacity(0.08))
+                    .font(.caption2.weight(.medium).monospacedDigit())
                     .foregroundColor(.secondary)
-                    .clipShape(Capsule())
 
                 Spacer()
 
@@ -625,66 +620,54 @@ struct TransactionsView: View {
                             allDaysExpanded ? "僅今日" : "全展開",
                             systemImage: allDaysExpanded ? "rectangle.compress.vertical" : "rectangle.expand.vertical"
                         )
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.08))
-                        .foregroundColor(store.palette.accent)
-                        .clipShape(Capsule())
+                        .font(.caption2.weight(.medium))
+                        .foregroundColor(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(TactileButtonStyle(haptic: true))
                 }
             }
 
-            HStack(spacing: 10) {
+            Divider()
+
+            HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(selectedMonth == "ALL" ? "累積支出" : "當月支出")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                     Text(Formatters.twd(cachedFilteredExpenseTotal))
-                        .font(.headline.weight(.bold))
+                        .font(.headline.weight(.semibold).monospacedDigit())
                         .foregroundColor(AppConstants.TransactionType.expense.tintColor)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color.black.opacity(0.18))
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 if !store.isExpenseOnlyMode {
+                    Divider().frame(height: 32)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(selectedMonth == "ALL" ? "累積收入" : "當月收入")
                             .font(.caption2)
                             .foregroundColor(.secondary)
                         Text(Formatters.twd(cachedFilteredIncomeTotal))
-                            .font(.headline.weight(.bold))
+                            .font(.headline.weight(.semibold).monospacedDigit())
                             .foregroundColor(AppConstants.TransactionType.income.tintColor)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.black.opacity(0.18))
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.leading, DS.Spacing.md)
                 }
             }
 
             if store.settingsStatus.has_invoice_mcp_token {
-                Divider().background(Color.white.opacity(0.08))
+                Divider()
                 invoiceSyncStatusPill
             }
         }
-        .padding(14)
+        .padding(DS.Spacing.lg)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
                 .fill(store.palette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(store.palette.cardBorder, lineWidth: 1)
-                )
         )
     }
 
@@ -698,25 +681,24 @@ struct TransactionsView: View {
                         .controlSize(.mini)
                 } else {
                     Image(systemName: "barcode.viewfinder")
-                        .font(.caption.weight(.bold))
-                        .foregroundColor(.green)
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(.secondary)
                 }
                 Text(
                     store.isSyncingInvoices
                         ? "發票載具同步中..."
                         : "載具最後同步：\(store.settingsStatus.invoice_last_synced_at ?? "尚未同步")"
                 )
-                .font(.caption2.weight(.medium))
+                .font(.caption2.monospacedDigit())
                 .foregroundColor(.secondary)
                 .lineLimit(1)
                 Spacer()
                 Text("立即同步")
-                    .font(.caption2.weight(.bold))
+                    .font(.caption2.weight(.semibold))
                     .foregroundColor(store.palette.accent)
             }
-            .padding(.top, 2)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle(haptic: true))
         .disabled(store.isSyncingInvoices)
     }
 
@@ -726,27 +708,23 @@ struct TransactionsView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.caption.weight(.bold))
+                    .font(.caption.weight(.semibold))
                     .foregroundColor(.orange)
-                Text("發現 \(store.suspectedDuplicates.count) 組疑似重複消費（可一鍵合併回補餘額）")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(.white)
+                Text("發現 \(store.suspectedDuplicates.count) 組疑似重複消費（可合併回補）")
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundColor(.primary)
                     .lineLimit(1)
                 Spacer()
-                Text("檢視 ›")
-                    .font(.caption2.weight(.bold))
-                    .foregroundColor(.orange)
+                Text("檢視")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(store.palette.accent)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.orange.opacity(0.16))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.orange.opacity(0.45), lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, DS.Spacing.md)
+            .padding(.vertical, 10)
+            .background(store.palette.cardBackground)
+            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle(haptic: true))
     }
 }
 

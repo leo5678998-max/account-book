@@ -22,41 +22,42 @@ struct AIScannerSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 18) {
+                VStack(spacing: DS.Spacing.xl) {
                     headerBanner
 
-                    VStack(spacing: 12) {
+                    VStack(spacing: DS.Spacing.md) {
                         TextField("若為加密信用卡 PDF 帳單，可填解密密碼（選填）", text: $pdfPassword)
                             .textFieldStyle(.roundedBorder)
                             .font(.subheadline)
 
-                        HStack(spacing: 12) {
+                        HStack(spacing: DS.Spacing.md) {
                             PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                                Label("選取收據/發票照片", systemImage: "photo.on.rectangle.angled")
-                                    .font(.subheadline.weight(.bold))
+                                Label("選取照片", systemImage: "photo.on.rectangle.angled")
+                                    .font(.subheadline.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 12)
                                     .background(store.palette.accent)
                                     .foregroundColor(.white)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
                             }
 
                             Button {
                                 showFileImporter = true
                             } label: {
                                 Label("選取 PDF 帳單", systemImage: "doc.richtext.fill")
-                                    .font(.subheadline.weight(.bold))
+                                    .font(.subheadline.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 12)
-                                    .background(Color.purple)
-                                    .foregroundColor(.white)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .background(store.palette.elevatedSurface)
+                                    .foregroundColor(.primary)
+                                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
                             }
+                            .buttonStyle(TactileButtonStyle(haptic: true))
                         }
                     }
-                    .padding(16)
+                    .padding(DS.Spacing.lg)
                     .background(store.palette.cardBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
 
                     if isParsing {
                         VStack(spacing: 12) {
@@ -154,9 +155,9 @@ struct AIScannerSheet: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(16)
+        .padding(DS.Spacing.lg)
         .background(store.palette.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
     }
 
     private func parsedPreviewCard(_ parsed: DocumentParseResponse) -> some View {
@@ -231,18 +232,19 @@ struct AIScannerSheet: View {
                 saveParsedDocument(parsed)
             } label: {
                 Text(isSaving ? "寫入雲端帳本中..." : "確認寫入雲端帳本")
-                    .font(.subheadline.weight(.bold))
+                    .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
-                    .background(store.palette.secondaryAccent)
-                    .foregroundColor(.black)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(store.palette.accent)
+                    .foregroundColor(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
             }
+            .buttonStyle(TactileButtonStyle(haptic: true))
             .disabled(isSaving)
         }
-        .padding(16)
+        .padding(DS.Spacing.lg)
         .background(store.palette.cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
     }
 
     private func docTypeLabel(_ raw: String) -> String {
