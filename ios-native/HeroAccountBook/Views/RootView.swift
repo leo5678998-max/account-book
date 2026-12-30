@@ -62,9 +62,8 @@ struct RootView: View {
                             transactionSheetMode = .edit(tx)
                         },
                         onSwitchTab: { tab in
-                            withAnimation(.easeInOut(duration: 0.22)) {
-                                selectedTab = tab
-                            }
+                            UIApplication.hideKeyboard()
+                            selectedTab = tab
                         }
                     )
                     .tag(MainTab.dashboard)
@@ -104,9 +103,7 @@ struct RootView: View {
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 .onChange(of: selectedTab) { _ in
-                    DispatchQueue.main.async {
-                        UIApplication.hideKeyboard()
-                    }
+                    UIApplication.hideKeyboard()
                 }
 
                 customBottomTabBar
@@ -242,11 +239,10 @@ struct RootView: View {
     private func tabBarItem(_ tab: MainTab, title: String, systemImage: String) -> some View {
         let isSelected = selectedTab == tab
         return Button {
-            UIApplication.hideKeyboard()
-            DispatchQueue.main.async {
-                withAnimation(.easeInOut(duration: 0.22)) {
-                    selectedTab = tab
-                }
+            if selectedTab != tab {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                UIApplication.hideKeyboard()
+                selectedTab = tab
             }
         } label: {
             VStack(spacing: 3) {

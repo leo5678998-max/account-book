@@ -3,7 +3,13 @@ import UIKit
 
 extension UIApplication {
     static func hideKeyboard() {
-        shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        for scene in shared.connectedScenes {
+            if let windowScene = scene as? UIWindowScene {
+                for window in windowScene.windows where window.isKeyWindow {
+                    window.endEditing(true)
+                }
+            }
+        }
     }
 }
 
@@ -45,9 +51,7 @@ private struct KeyboardTapOutsideBridge: UIViewRepresentable {
         }
 
         @objc private func handleTap() {
-            DispatchQueue.main.async {
-                UIApplication.hideKeyboard()
-            }
+            attachedWindow?.endEditing(true)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {

@@ -3,7 +3,7 @@ import SwiftUI
 enum AppConstants {
     static let defaultServerURL = "https://hero-account-book-leo.fly.dev"
     static let appDisplayName = "英雄記帳"
-    static let appVersion = "3.6.0 Native"
+    static let appVersion = "3.6.1 Native"
     static let oauthCallbackScheme = "heroaccountbook"
 
     enum StorageKeys {
@@ -211,12 +211,7 @@ struct TactileButtonStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? scale : 1.0)
             .opacity(configuration.isPressed ? 0.82 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
-            .onChange(of: configuration.isPressed) { pressed in
-                if pressed && haptic {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                }
-            }
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }
 
@@ -224,28 +219,43 @@ struct ThemePalette {
     let style: AppConstants.ThemeStyle
 
     var backgroundPrimary: Color {
-        Color(.systemGroupedBackground)
+        switch style {
+        case .courage: return Color(red: 0.09, green: 0.07, blue: 0.12)
+        case .midnight: return Color(.systemGroupedBackground)
+        }
     }
 
     var cardBackground: Color {
-        Color(.secondarySystemGroupedBackground)
+        switch style {
+        case .courage: return Color(red: 0.14, green: 0.11, blue: 0.19)
+        case .midnight: return Color(.secondarySystemGroupedBackground)
+        }
     }
 
     var elevatedSurface: Color {
-        Color(.tertiarySystemGroupedBackground)
+        switch style {
+        case .courage: return Color(red: 0.19, green: 0.15, blue: 0.25)
+        case .midnight: return Color(.tertiarySystemGroupedBackground)
+        }
     }
 
     var hairline: Color {
-        Color(.separator)
+        switch style {
+        case .courage: return Color(red: 0.85, green: 0.65, blue: 0.80).opacity(0.22)
+        case .midnight: return Color(.separator)
+        }
     }
 
     var cardBorder: Color {
-        Color(.separator).opacity(0.4)
+        switch style {
+        case .courage: return Color(red: 0.85, green: 0.65, blue: 0.80).opacity(0.18)
+        case .midnight: return Color(.separator).opacity(0.4)
+        }
     }
 
     var accent: Color {
         switch style {
-        case .courage: return Color(.systemPink)
+        case .courage: return Color(red: 0.92, green: 0.42, blue: 0.66)
         case .midnight: return Color(.systemBlue)
         }
     }

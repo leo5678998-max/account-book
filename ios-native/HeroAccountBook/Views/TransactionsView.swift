@@ -338,7 +338,8 @@ struct TransactionsView: View {
                                     } label: {
                                         TransactionRowView(
                                             tx: tx,
-                                            accountName: store.accountName(for: tx.account_id)
+                                            accountName: store.accountName(for: tx.account_id),
+                                            elevatedSurface: store.palette.elevatedSurface
                                         )
                                     }
                                     .listRowBackground(store.palette.cardBackground)

@@ -553,7 +553,11 @@ struct DashboardView: View {
                     Button {
                         onEditTransaction(tx)
                     } label: {
-                        TransactionRowView(tx: tx, accountName: store.accountName(for: tx.account_id))
+                        TransactionRowView(
+                            tx: tx,
+                            accountName: store.accountName(for: tx.account_id),
+                            elevatedSurface: store.palette.elevatedSurface
+                        )
                     }
                     .buttonStyle(.plain)
                     if tx.id != store.transactions.prefix(6).last?.id {
@@ -573,12 +577,13 @@ struct DashboardView: View {
 struct TransactionRowView: View {
     let tx: Transaction
     let accountName: String
+    var elevatedSurface: Color = Color(.tertiarySystemGroupedBackground)
 
     var body: some View {
         HStack(spacing: DS.Spacing.md) {
             ZStack {
                 RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
-                    .fill(Color(.tertiarySystemGroupedBackground))
+                    .fill(elevatedSurface)
                     .frame(width: 36, height: 36)
                 Image(systemName: AppConstants.categoryIcon(for: tx.category))
                     .font(.system(size: 15, weight: .semibold))
